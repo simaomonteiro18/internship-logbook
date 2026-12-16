@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: internship-logbook
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/internship_logbook}
+    username: ${DB_USERNAME:internship_logbook}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
