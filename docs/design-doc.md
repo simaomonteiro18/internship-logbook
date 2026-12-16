@@ -1,0 +1,452 @@
+# Design Doc: Sistema de Gestão de Estágios
+
+Autor: Simão Monteiro · Versão 3 · 16/12/2026 · Estado: design fechado, código por começar
+
+# Problema
+
+O caderno de estágio é preenchido à mão: o estagiário regista as horas e as atividades, o tutor da empresa valida-as e, no fim, o caderno é entregue à escola. Os erros (horas em falta, registos por validar) só se descobrem na entrega, quando já é tarde para corrigir com calma. O sistema digitaliza este processo: as horas são registadas e validadas semanalmente durante o estágio, o estagiário escreve no sistema as partes de texto do caderno, e o caderno em PDF é gerado a partir de ambos.
+
+# Utilizadores
+
+- **Estagiário:** regista as horas, escreve todas as semanas a descrição das atividades e a reflexão da semana, escreve no fim a caracterização da empresa e a autoavaliação, vê o estado de cada registo e o total de horas validadas, pré-visualiza o caderno e entrega-o. Entra com email e palavra-passe.
+
+- **Tutor da empresa:** aprova ou rejeita os registos de horas, reverte com motivo um registo já aprovado e preenche a ficha de avaliação. Entra por um link enviado por email, sem conta.
+
+- **Professor acompanhante:** acompanha os estagiários da sua escola, avalia o relatório e recebe a confirmação de cada entrega. Entra com email e palavra-passe.
+
+# Âmbito
+
+**O que o produto faz:**
+
+- Registo das horas pelo estagiário e validação pelo tutor da empresa, por link e sem conta.
+
+- Escrita das partes de texto do caderno (descrição e reflexão semanais, caracterização da empresa e autoavaliação no fim), com formatação simples: negrito, itálico e listas.
+
+- Pré-visualização do caderno durante o estágio e entrega de uma versão fixa em PDF, com versões e hash.
+
+- Avisos por email: rejeições, lembretes semanais e confirmação de entrega.
+
+- Várias escolas no mesmo sistema, com os dados de cada uma isolados.
+
+**O que o produto não faz:**
+
+- Chat entre os utilizadores.
+
+- Gestão de vagas e atribuição de alunos às empresas.
+
+- Ligação aos sistemas da escola, como o Inovar ou o GIAE.
+
+# Pressupostos e volumes
+
+- Só o tutor da empresa valida as horas. Se o professor acompanhante também validar, muda a decisão 2.
+
+- A caracterização da empresa e a autoavaliação são escritas uma vez, no fim do estágio.
+
+- Volume para dimensionar o armazenamento: 10 escolas, 300 cadernos por escola e por ano, cerca de 1 MB por PDF e 1,5 versões por caderno. Em 3 anos são cerca de 13,5 GB de PDFs.
+
+- A carga é baixa e previsível. O pico é o fim do período de estágio, quando muitas entregas geram PDFs ao mesmo tempo; não há requisitos de escala que justifiquem filas externas ou vários serviços.
+
+# Arquitetura e modelo de dados
+
+**Diagrama de arquitetura**
+
+![Diagrama de arquitetura](arquitetura.png)
+
+Uma aplicação Spring Boot (monólito modular) com quatro módulos. Os pedidos dos utilizadores passam todos pela API; o email sai apenas pelo job do outbox (decisão 5) e o S3 guarda os PDFs entregues e os templates (decisões 6 e 8).
+
+**Diagrama do modelo de dados**
+
+```mermaid
+erDiagram
+  School ||--o{ Intern : tem
+  School ||--o{ SchoolSupervisor : tem
+  Company ||--o{ CompanyTutor : tem
+  Intern ||--o{ Internship : faz
+  SchoolSupervisor ||--o{ Internship : acompanha
+  CompanyTutor ||--o{ Internship : orienta
+  Company ||--o{ Internship : recebe
+  CompanyTutor ||--o{ TutorLink : recebe
+  Internship ||--o{ HourRegistry : tem
+  CompanyTutor |o--o{ HourRegistry : valida
+  TutorLink |o--o{ HourRegistry : "usado em"
+  Internship ||--o{ WeeklyActivity : tem
+  Internship ||--o| NotebookFinalSection : tem
+  Internship ||--o{ Evaluation : tem
+  Internship ||--o{ NotebookDelivery : tem
+
+  School {
+    bigint id PK
+    string name
+    string pdf_template_key "chave no S3"
+  }
+  Intern {
+    bigint id PK
+    bigint school_id FK
+    string name
+    string email
+    string password_hash
+  }
+  SchoolSupervisor {
+    bigint id PK
+    bigint school_id FK
+    string name
+    string email
+    string password_hash
+  }
+  Company {
+    bigint id PK
+    string name
+  }
+  CompanyTutor {
+    bigint id PK
+    bigint company_id FK
+    string name
+    string email
+  }
+  TutorLink {
+    bigint id PK
+    bigint tutor_id FK
+    string token_hash "SHA-256"
+    timestamp expires_at
+    timestamp revoked_at
+  }
+  Internship {
+    bigint id PK
+    bigint intern_id FK
+    bigint supervisor_id FK
+    bigint tutor_id FK
+    bigint company_id FK
+    date start_date
+    date end_date
+    int required_hours
+  }
+  HourRegistry {
+    bigint id PK
+    bigint internship_id FK
+    date work_date
+    decimal hours
+    string status "DRAFT a REVERSED"
+    string reason "rejeicao ou reversao"
+    bigint validated_by FK
+    bigint validated_via_link_id FK
+    timestamp validated_at
+  }
+  WeeklyActivity {
+    bigint id PK
+    bigint internship_id FK
+    date week_start
+    text description_html
+    text reflection_html
+  }
+  NotebookFinalSection {
+    bigint id PK
+    bigint internship_id FK "UK"
+    text company_description_html
+    text self_assessment_html
+  }
+  Evaluation {
+    bigint id PK
+    bigint internship_id FK
+    string type "UK com internship_id"
+    decimal grade
+  }
+  NotebookDelivery {
+    bigint id PK
+    bigint internship_id FK
+    int version
+    string s3_key
+    string sha256
+    string template_version
+    string status "ENTREGUE ou SUBSTITUIDO"
+    timestamp delivered_at
+  }
+  OutboxMessage {
+    bigint id PK "chave de idempotencia"
+    string type
+    text payload
+    string status
+    int attempts
+    timestamp created_at
+    timestamp sent_at
+  }
+```
+
+- Todas as tabelas, exceto School, têm tenant_id (decisão 1). A coluna foi omitida no diagrama para o simplificar.
+
+- WeeklyActivity guarda a descrição e a reflexão da semana, já sanitizadas. Não tem estados porque o texto não é validado todas as semanas: pode ser editado até à entrega e é avaliado pelo professor acompanhante na avaliação final.
+
+- NotebookFinalSection guarda a caracterização da empresa e a autoavaliação, escritas uma vez no fim do estágio (uma linha por estágio, internship_id único). Ficou numa tabela própria e não em colunas do Internship porque o Internship é criado pela escola e quase não muda, enquanto este texto é do estagiário e é editado até à entrega. Não ficou na Evaluation porque essa tabela guarda notas dadas pelos avaliadores, e a caracterização da empresa não é uma avaliação.
+
+- OutboxMessage é uma tabela técnica, sem relações com o resto do modelo (decisão 5).
+
+# Decisões principais
+
+## 1. Multi-tenancy
+
+**Decisão:** Todas as escolas estão na mesma base de dados e partilham as mesmas tabelas. O que as distingue é o seu tenant_id, que identifica a que instituição pertence cada linha. O tenant_id vem sempre da sessão (JWT ou link do tutor), nunca do pedido.
+
+**Porquê:** Com a tabela partilhada, cada alteração é uma migração Flyway que corre uma única vez, seja qual for o número de escolas. Cada escola nova no sistema corresponde a uma linha na tabela de escolas, com um tenant_id único que serve de identificador.
+
+**Alternativa rejeitada:**
+
+- Um esquema próprio para cada escola, onde uma migração corre uma vez por cada escola que exista no sistema. Um esquema por escola dava isolamento natural (uma query mal escrita só via a própria escola) e permitia restaurar o backup de uma só escola. Mesmo assim foi rejeitado, porque cada alteração obrigava a uma migração por escola.
+
+**Custo:**
+
+- Tabelas novas: em cada uma, acrescentar
+
+  - coluna tenant_id
+
+  - @TenantId na entidade JPA
+
+  - política RLS na migração
+
+  - teste de fuga no CI
+
+- Em caso de esquecimento de alterar uma das camadas, o sistema funciona normalmente e o erro só é descoberto quando uma escola vir dados de outra.
+
+- Jobs agendados: o job corre sem pedido e sem JWT, por isso tem de ser ele próprio a definir a escola, percorrendo a tabela das escolas, com uma transação e um try/catch por escola. Se não o fizer, nada é enviado e não há erro.
+
+- Backup: o restauro de um backup faz recuar todas as escolas. Restaurar uma única escola tem de ser feito à mão.
+
+- Empresas e tutores pertencem a uma escola: uma empresa que recebe estagiários de duas escolas existe duas vezes, uma em cada.
+
+## 2. Modelo de dados: professor acompanhante e tutor da empresa
+
+**Decisão:** Modelo de dados com duas entidades separadas: SchoolSupervisor, que pertence à escola, e CompanyTutor, que pertence à empresa.
+
+**Porquê:**
+
+- As relações são diferentes. O SchoolSupervisor liga-se à School e acompanha estágios. O CompanyTutor liga-se à Company, orienta estágios, valida registos de horas (validated_by) e recebe links de acesso (TutorLink). Numa entidade única, metade destas relações ficaria vazia para cada papel.
+
+- A forma de entrar também é diferente. Só o professor tem palavra-passe e faz login; o tutor entra por um link, sem conta. Numa tabela só, os tutores teriam a palavra-passe sempre vazia.
+
+**Alternativas rejeitadas:**
+
+- User com papel, pois iríamos ter diversos campos vazios sem qualquer necessidade: um tutor teria o school_id e a palavra-passe vazios; um professor teria o company_id vazio, e o login teria de recusar os tutores.
+
+- Herança: o professor e o tutor só têm em comum o nome e o email, por isso uma classe base acrescenta tabelas e complexidade para ganhar quase nada.
+
+**Custo:**
+
+- Campos repetidos (nome e email).
+
+- Dois tipos de pessoas no código, o que implica duas tabelas, dois repositórios e duas formas de autenticar.
+
+- Assumimos que só o tutor da empresa valida as horas, por isso o validated_by aponta para o CompanyTutor. Se se confirmar que o professor também valida, o HourRegistry passa a precisar de duas colunas, uma para cada tabela, e uma delas fica sempre vazia.
+
+## 3. Estados dos registos horários
+
+**Decisão:** Cada registo horário passa pelos estados DRAFT, SUBMITTED, APPROVED, REJECTED e REVERSED. Um registo rejeitado é corrigido no próprio registo; um registo aprovado não se edita nem apaga: o tutor da empresa reverte-o com motivo e o estagiário cria um registo novo com as horas certas.
+
+**Porquê:**
+
+- Antes de ter efeito, corrige-se o próprio registo: um registo rejeitado ainda não contou para nada.
+
+- Depois de ter efeito (aprovado, a contar para as horas), não se edita, compensa-se, como um git revert. Fica sempre registado quem aprovou, quem reverteu, quando e porquê, e o caderno é gerado a partir de dados em que se pode confiar.
+
+- As transições ficam em métodos da própria entidade, que lançam exceção se o estado atual não permitir a transição.
+
+**Alternativa rejeitada:**
+
+- O estagiário editar e apagar os próprios registos. Com edição livre, um registo já aprovado podia mudar depois da validação, sem ninguém saber o que foi validado.
+
+**Custo:**
+
+- Corrigir um registo já aprovado passa a ter três passos e duas pessoas: o tutor da empresa reverte-o, o estagiário cria um registo novo e o tutor aprova-o. Com edição livre bastava o estagiário.
+
+- Todas as queries que somam horas têm de filtrar só os registos APPROVED. Uma query que se esqueça do filtro conta horas REVERSED e dá ao estagiário horas a mais.
+
+## 4. Acesso do tutor da empresa
+
+**Decisão:** Link por email com um token aleatório, trocado por uma sessão curta. Na base de dados guarda-se o hash SHA-256 do token, nunca o token em si.
+
+**Porquê:** O tutor acompanha o estagiário durante pouco tempo e muda todos os anos, por isso não justifica criar uma conta. Pedir-lhe para se registar e lembrar-se de uma palavra-passe faz com que acabe por não validar as horas. O acesso por link é limitado de cinco formas:
+
+- **Menor privilégio:** o link só dá acesso aos estágios de que esse tutor é responsável, e só deixa aprovar ou rejeitar registos SUBMITTED. Não edita horas nem vê outros estagiários.
+
+- **Tempo:** o link vale alguns dias, até ao lembrete seguinte. Ao abrir, é trocado por uma sessão de cerca de 30 minutos.
+
+- **Revogável:** o token está guardado numa tabela (TutorLink), por isso pode ser anulado a qualquer momento.
+
+- **Registo:** cada validação guarda o link usado (validated_via_link_id). Se um link for revogado por abuso, sabe-se que validações vieram dele.
+
+- **Escola:** o tenant_id da sessão do tutor vem da linha do TutorLink, nunca do pedido.
+
+**Alternativas rejeitadas:**
+
+- Login com palavra-passe: o atrito descrito acima, mais o trabalho de gerir contas de pessoas que só entram poucas vezes (por exemplo, recuperar palavras-passe esquecidas).
+
+- Restrição por IP, que deixa passar o colega, porque a empresa sai para a internet com o mesmo IP público, e bloqueia o tutor que abre o link no telemóvel fora do escritório.
+
+- Guardar o hash com BCrypt, em vez de SHA-256: não deixa procurar o token com WHERE token_hash = ?, porque o hash contém um salt aleatório e o mesmo token dá um hash diferente de cada vez. Além disso, a lentidão do BCrypt protege palavras-passe fracas; com um token aleatório de 32 bytes não é necessária e só atrasa cada pedido.
+
+**Custo:**
+
+- Quem tiver acesso à caixa de email de um tutor pode clicar nos links e aprovar ou rejeitar registos dos estagiários desse tutor (e só desses, por causa do menor privilégio).
+
+- Quando o link expira, o tutor tem de pedir um novo. O link novo é enviado para o email do tutor guardado no sistema, nunca para quem tem a página aberta.
+
+## 5. Envio de emails (padrão outbox)
+
+**Decisão:** O email é gravado numa linha da tabela OutboxMessage, na mesma transação da mudança de estado, e um job @Scheduled lê as linhas PENDING e envia os emails correspondentes. O id da linha serve de chave de idempotência no fornecedor de email.
+
+**Porquê:** Se enviássemos dentro do @Transactional haveria 3 problemas:
+
+- Uma exceção no email levaria a um rollback, e a rejeição dada pelo tutor da empresa perdia-se.
+
+- Um commit falhado depois do envio faria o estagiário receber um email a dizer que o registo foi rejeitado, enquanto o sistema continuava a mostrá-lo como SUBMITTED.
+
+- Um fornecedor lento prenderia ligações do pool do HikariCP; com o pool esgotado, a aplicação deixa de responder a todos os utilizadores.
+
+O outbox resolve estes problemas porque a linha do email e a mudança de estado do registo ficam na mesma transação: ou acontecem as duas, ou não acontece nenhuma.
+
+**Alternativas rejeitadas:**
+
+- Enviar o email no mesmo método @Transactional, o que levaria aos três problemas acima.
+
+- Enviar após o commit: se a aplicação reiniciar entre o commit e o envio, o email perde-se, porque não ficou guardado em lado nenhum.
+
+- Um sistema de filas externo, como o RabbitMQ ou o Amazon SQS: não resolve o problema da escrita dupla (base de dados e fila) e acrescenta um serviço que a carga prevista não justifica.
+
+**Custo:**
+
+- Adiciona uma tabela e um job que requerem atenção e manutenção.
+
+- Atraso: o email sai quando o job correr e não quando a rejeição é lançada no sistema.
+
+- Possibilidade de emails duplicados se a aplicação reiniciar entre o envio e a marcação como enviado. É aceitável para emails de aviso, e a chave de idempotência evita o duplicado do lado do fornecedor.
+
+- Possibilidade de falhas silenciosas: a coluna attempts conta as tentativas e, ao fim de N, a linha passa a FAILED e o email não chega. É preciso um sítio onde as linhas FAILED apareçam e alguém que as acompanhe.
+
+## 6. Geração do caderno em PDF
+
+**Decisão:** O caderno é um template HTML preenchido com Thymeleaf e convertido em PDF com o OpenHTMLtoPDF (licença LGPL).
+
+**Porquê:**
+
+- Cada escola pode ter um caderno diferente: com templates, um caderno diferente é só um ficheiro diferente, sem código novo.
+
+- Os templates ficam fora do jar, no S3, com a chave guardada na escola (pdf_template_key), por isso uma escola nova não precisa de deploy.
+
+- A licença LGPL deixa usar a biblioteca num produto comercial sem publicar o código.
+
+**Alternativas rejeitadas:**
+
+- iText: licença AGPL; num SaaS obriga a publicar o código do produto inteiro ou a pagar uma licença comercial.
+
+- PDFBox: o layout fica em código Java, com coordenadas; um caderno diferente por escola seria código novo e um deploy.
+
+**Custo:**
+
+- Só suporta CSS antigo (sem flexbox nem grid): o layout faz-se com tabelas e blocos simples.
+
+- Templates guardados fora do jar, no S3: mais um sítio a gerir.
+
+- É preciso guardar a versão do template usada em cada PDF (template_version no NotebookDelivery), para saber com que layout foi gerado.
+
+## 7. PDF entregue imutável, com versões e hash
+
+**Decisão:** Durante o estágio, a pré-visualização é gerada na hora, sem guardar nada. Na entrega gera-se uma versão fixa e guarda-se o ficheiro e o SHA-256 dos seus bytes. Uma correção depois da entrega cria uma versão nova, e a anterior passa a SUBSTITUIDO.
+
+**Porquê:**
+
+- O caderno avaliado nunca muda: sabe-se sempre o que foi avaliado e quando.
+
+- É a mesma regra dos registos de horas: depois de ter efeito, não se edita, compensa-se.
+
+- Guarda-se o ficheiro, não um registo para gerar outra vez: gerar de novo usaria os dados e o template atuais, e já não seria o documento entregue.
+
+- O hash prova que o ficheiro não mudou: numa contestação, descarrega-se, calcula-se o hash e compara-se com o guardado.
+
+- Prova fora do sistema: o email de confirmação (outbox) ao aluno e ao professor, com a versão, a data e o hash. Quem gere o sistema podia trocar o ficheiro e o hash na base de dados, mas não os emails já recebidos.
+
+**Alternativas rejeitadas:**
+
+- Editar ou substituir o PDF entregue: perde-se o que foi avaliado.
+
+- Guardar só "versão 1 gerada a X" e gerar de novo quando preciso: o resultado sairia diferente do entregue.
+
+**Custo:**
+
+- Cada versão ocupa espaço no S3 para sempre (cerca de 13,5 GB em 3 anos, pelos volumes acima).
+
+- Corrigir passa a ser criar uma versão nova, em vez de editar.
+
+- A prova fora do sistema depende de o email sair mesmo: um email FAILED no outbox (decisão 5) deixa essa entrega sem prova externa.
+
+## 8. Armazenamento dos PDFs entregues
+
+**Decisão:** O PDF fica armazenado no Amazon S3, e a base de dados guarda só a chave do ficheiro.
+
+**Porquê:**
+
+- O PDF entregue é o que a escola avalia, por isso tem de sobreviver a deploys e reinícios.
+
+- O S3 foi feito para ficheiros que não mudam: paga-se por GB guardado, não há disco a dimensionar, e a base de dados fica pequena porque só guarda a chave.
+
+**Alternativas rejeitadas:**
+
+- Disco do servidor: o contentor é recriado a cada deploy e os ficheiros perdem-se.
+
+- bytea no PostgreSQL: cada backup noturno copiaria outra vez PDFs que nunca mudam, e os backups ficariam cada vez maiores e mais lentos. Além disso, o JPA podia carregar os bytes de todos os cadernos numa simples listagem.
+
+**Custo:**
+
+- Mais um serviço externo: criar o bucket, gerir as credenciais e pagar o armazenamento.
+
+- Duas escritas em sistemas diferentes (S3 e base de dados) que não partilham uma transação, o que obriga à decisão 9.
+
+## 9. Ordem de gravação (S3 e base de dados)
+
+**Decisão:** Primeiro faz-se o upload do PDF para o S3, fora do @Transactional; só depois uma transação curta grava na base de dados a linha com a chave do ficheiro.
+
+**Porquê:**
+
+- O S3 e a base de dados não partilham commits: o commit de um não é o commit do outro, por isso uma das duas escritas pode falhar sozinha.
+
+- Das duas falhas possíveis, escolhemos a que ninguém vê (um ficheiro sem linha) em vez da que engana o aluno e a escola (uma linha sem ficheiro).
+
+- Um rollback não desfaz um upload, e um S3 lento prenderia uma ligação do pool.
+
+**Alternativa rejeitada:**
+
+- Gravar a linha primeiro, e só depois o ficheiro no S3. Se o upload falhar, o aluno acha que entregou, mas a escola recebe um erro ao abrir o caderno, porque o ficheiro não existe.
+
+**Custo:**
+
+- Se o commit falhar, fica um ficheiro órfão no S3 que ninguém vê.
+
+- Um job noturno apaga os órfãos, e precisa de manutenção e de observabilidade (regista quantos apagou).
+
+- O job só apaga ficheiros com mais de 24 horas. Sem essa margem, podia apagar o ficheiro de uma entrega cujo commit ainda está a decorrer, e isso criava a pior falha. O custo é um órfão ficar um dia a mais no S3.
+
+## 10. Texto escrito pelo estagiário
+
+**Decisão:** Todas as semanas o estagiário escreve a descrição das atividades e a reflexão da semana; no fim do estágio escreve a caracterização da empresa e a autoavaliação. Tudo num editor com negrito, itálico e listas. Antes de ser gravado, o HTML passa por um sanitizador com lista branca (Safelist do jsoup), que só deixa \<b\>, \<i\>, \<ul\>, \<li\> e \<p\>, sem atributos. Tudo o resto é removido.
+
+**Porquê:** A formatação é importante num documento como este, que é avaliado pela escola: as tarefas de uma semana leem-se melhor numa lista do que num bloco de texto. Sanitiza-se ao gravar, e não só ao gerar o PDF, porque a API pode ser chamada sem passar pelo editor e porque o texto guardado também é mostrado no browser do professor, não só no PDF.
+
+**Alternativas rejeitadas:**
+
+- Texto simples: seguro sem esforço (o Thymeleaf escapa tudo) e não há forma de o utilizador desformatar o documento, mas o caderno fica menos legível e pouco apelativo.
+
+- Editor sem sanitização: o documento ficaria desformatado muitas vezes, por exemplo quando o aluno copia texto do Word, que traz fontes, cores e tamanhos de letra. E o sistema ficaria vulnerável a Server-Side Request Forgery: durante a geração do PDF, o servidor vai buscar o URL de qualquer \<img\> que o aluno escreva.
+
+**Custo:**
+
+- Uma dependência nova (jsoup), que tem de ser mantida atualizada. A lista branca passa a ser uma regra de segurança: alargá-la mais tarde, por exemplo para permitir imagens ou links, volta a abrir o risco.
+
+- A sanitização tem de estar num único componente, chamado pelos dois serviços que gravam texto (WeeklyActivity e NotebookFinalSection), e não no frontend nem no controller. Se surgir outra forma de gravar texto, como uma importação, e não passar por esse componente, o HTML volta a entrar sem ninguém dar por isso. Um teste que grava \<img src="..."\> e confirma que sai limpo protege contra isso.
+
+- Ao gravar, o sanitizador remove tudo o que o aluno colou do Word e não está na lista, como cores, tabelas e tamanhos de letra. Para o que o aluno vê no editor ser igual ao que fica gravado, o editor só pode oferecer negrito, itálico e listas.
+
+- Texto gigante: limite de caracteres por campo (por exemplo, 5000 na descrição e 3000 na reflexão). É validado no backend com @Size no DTO, como as validações das horas, e antes de sanitizar, para que um pedido enorme seja recusado sem ser processado. O contador no editor serve só de ajuda ao aluno: quem chama a API diretamente passa por cima dele.
+
+# Questões em aberto
+
+- Quem valida o registo de assiduidade no ISTEC: assumido o tutor da empresa (decisão 2). Confirmar com um professor acompanhante ou com o gabinete de estágios.
+
+- Se os erros nos cadernos (horas em falta, registos por validar) só se descobrem mesmo na entrega. É a dor que o produto resolve, e ainda não foi confirmada com quem gere estágios.
+
+- Se o Inovar ou o GIAE já têm um módulo de estágios ou de FCT.
