@@ -42,9 +42,9 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
 ## Roadmap
 
 1. **Esqueleto** (aprovado a 16/12/2026)
-   - Dependencias: spring-boot-starter-web, data-jpa, validation, actuator, flyway-core (e o modulo PostgreSQL do Flyway), driver postgresql, testcontainers (postgresql e junit-jupiter), spring-boot-starter-test.
+   - Dependencias: spring-boot-starter-web, data-jpa, validation, actuator, spring-boot-starter-flyway (e o modulo PostgreSQL do Flyway), driver postgresql, testcontainers (postgresql e junit-jupiter), spring-boot-starter-test.
    - `docker-compose.yml` so com o PostgreSQL 16.
-   - Migracao `V1`: tabelas `school` (id, name) e `intern` (id, tenant_id, school_id, name, email, password_hash).
+   - Migracao `V1`: tabelas `school` (id, name) e `intern` (id, tenant_id, name, email, password_hash).
    - GitHub Actions a correr `mvn verify` em cada pull request.
    - README curto: o que e o projeto, como arrancar, ligacao ao design doc.
    - Criterios de aceitacao:

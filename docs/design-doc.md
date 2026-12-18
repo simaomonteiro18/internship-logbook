@@ -81,14 +81,12 @@ erDiagram
   }
   Intern {
     bigint id PK
-    bigint school_id FK
     string name
     string email
     string password_hash
   }
   SchoolSupervisor {
     bigint id PK
-    bigint school_id FK
     string name
     string email
     string password_hash
@@ -172,6 +170,8 @@ erDiagram
 ```
 
 - Todas as tabelas, exceto School, têm tenant_id (decisão 1). A coluna foi omitida no diagrama para o simplificar.
+
+- No intern e no school_supervisor, o tenant_id é a escola.
 
 - WeeklyActivity guarda a descrição e a reflexão da semana, já sanitizadas. Não tem estados porque o texto não é validado todas as semanas: pode ser editado até à entrega e é avaliado pelo professor acompanhante na avaliação final.
 
