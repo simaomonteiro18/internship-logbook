@@ -1,6 +1,7 @@
 package com.simaomonteiro.internshiplogbook;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.simaomonteiro.internshiplogbook.intern.Intern;
 import com.simaomonteiro.internshiplogbook.intern.InternRepository;
@@ -10,6 +11,7 @@ import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -57,7 +59,7 @@ class SchoolAndInternPersistenceIT {
     void savesAndReadsSchoolAndIntern() {
         School school = schoolRepository.save(new School("Escola Secundaria de Teste"));
         Intern intern = internRepository.save(
-                new Intern(school.getId(), school, "Ana Silva", "ana@example.com", "hash"));
+                new Intern(school.getId(), "Ana Silva", "ana@example.com", "hash"));
 
         // sem isto o find devolvia as instancias em cache em vez de ler da base de dados
         entityManager.flush();
@@ -68,9 +70,16 @@ class SchoolAndInternPersistenceIT {
 
         assertThat(savedSchool.getName()).isEqualTo("Escola Secundaria de Teste");
         assertThat(savedIntern.getTenantId()).isEqualTo(school.getId());
-        assertThat(savedIntern.getSchool().getId()).isEqualTo(school.getId());
+        assertThat(savedIntern.getSchool().getName()).isEqualTo("Escola Secundaria de Teste");
         assertThat(savedIntern.getName()).isEqualTo("Ana Silva");
         assertThat(savedIntern.getEmail()).isEqualTo("ana@example.com");
         assertThat(savedIntern.getPasswordHash()).isEqualTo("hash");
+    }
+
+    @Test
+    void rejectsInternWithUnknownTenant() {
+        assertThatThrownBy(() -> internRepository.saveAndFlush(
+                new Intern(-1L, "Ana Silva", "ana@example.com", "hash")))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 }

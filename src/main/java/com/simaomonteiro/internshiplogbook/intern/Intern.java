@@ -22,8 +22,9 @@ public class Intern {
     @Column(name = "tenant_id", nullable = false, updatable = false)
     private Long tenantId;
 
+    // o tenant_id e a escola; a coluna e escrita so pelo tenantId, que vem da sessao, e a relacao serve para ler
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "school_id", nullable = false)
+    @JoinColumn(name = "tenant_id", insertable = false, updatable = false)
     private School school;
 
     @Column(nullable = false)
@@ -38,9 +39,8 @@ public class Intern {
     protected Intern() {
     }
 
-    public Intern(Long tenantId, School school, String name, String email, String passwordHash) {
+    public Intern(Long tenantId, String name, String email, String passwordHash) {
         this.tenantId = tenantId;
-        this.school = school;
         this.name = name;
         this.email = email;
         this.passwordHash = passwordHash;
