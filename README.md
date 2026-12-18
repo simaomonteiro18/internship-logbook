@@ -1,0 +1,42 @@
+# internship-logbook
+
+Caderno de estágio digital. O estagiário regista as horas e escreve as partes de texto do caderno, o tutor da empresa valida as horas por um link enviado por email, e o caderno é entregue à escola em PDF, com versões e hash. Várias escolas partilham o mesmo sistema, com os dados de cada uma isolados.
+
+O design está em [`docs/design-doc.md`](docs/design-doc.md) (versão PDF em [`docs/design-doc.pdf`](docs/design-doc.pdf)).
+
+## Requisitos
+
+- Java 25
+- Docker (para o PostgreSQL local e para os testes com Testcontainers)
+
+O Maven vem com o projeto (`./mvnw`).
+
+## Arrancar
+
+As credenciais da base de dados vêm de variáveis de ambiente:
+
+| Variável      | Obrigatória | Valor por omissão                                     |
+|---------------|-------------|-------------------------------------------------------|
+| `DB_PASSWORD` | sim         |                                                       |
+| `DB_USERNAME` | não         | `internship_logbook`                                  |
+| `DB_URL`      | não         | `jdbc:postgresql://localhost:5432/internship_logbook` |
+
+```bash
+export DB_PASSWORD=...
+docker compose up -d
+./mvnw spring-boot:run
+```
+
+As migrações Flyway correm no arranque. Para confirmar que a aplicação está de pé:
+
+```bash
+curl http://localhost:8080/actuator/health
+```
+
+## Testes
+
+```bash
+./mvnw verify
+```
+
+Os testes de integração (`*IT`) arrancam um PostgreSQL 16 com Testcontainers, por isso o Docker tem de estar a correr. O CI corre o mesmo comando em cada pull request.
