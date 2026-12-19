@@ -82,13 +82,13 @@ erDiagram
   Intern {
     bigint id PK
     string name
-    string email
+    string email "UK"
     string password_hash
   }
   SchoolSupervisor {
     bigint id PK
     string name
-    string email
+    string email "UK"
     string password_hash
   }
   Company {
@@ -442,6 +442,56 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 - Ao gravar, o sanitizador remove tudo o que o aluno colou do Word e não está na lista, como cores, tabelas e tamanhos de letra. Para o que o aluno vê no editor ser igual ao que fica gravado, o editor só pode oferecer negrito, itálico e listas.
 
 - Texto gigante: limite de caracteres por campo (por exemplo, 5000 na descrição e 3000 na reflexão). É validado no backend com @Size no DTO, como as validações das horas, e antes de sanitizar, para que um pedido enorme seja recusado sem ser processado. O contador no editor serve só de ajuda ao aluno: quem chama a API diretamente passa por cima dele.
+
+## 11. Login e sessão
+
+**Decisão:** O estagiário e o professor acompanhante entram com email e palavra-passe, cada um no seu endpoint (POST /api/auth/intern/login e POST /api/auth/supervisor/login). O email é único em todo o sistema, com UNIQUE(email) no intern e no school_supervisor. A palavra-passe é verificada com BCrypt e o login devolve um access token JWT de 15 minutos, assinado com HS256, com o segredo na variável de ambiente JWT_SECRET. O token leva sub (o id), role (INTERN ou SUPERVISOR, conforme o endpoint usado) e tenant_id. Em cada pedido, o tenant_id do token é passado ao Hibernate, que filtra as entidades com @TenantId. O refresh token fica para o passo 2.1.
+
+**Porquê:**
+
+- Os emails são institucionais e cada escola dá o seu, por isso o email chega para encontrar a pessoa e a escola. O login não precisa de pedir a escola, nem de um subdomínio por escola.
+
+- A pesquisa do email é a única consulta que atravessa escolas, porque antes do login ainda não há tenant. Fica numa classe própria, com JdbcTemplate, fora do filtro do Hibernate, para ser fácil de encontrar e de rever.
+
+- Dois endpoints, porque são duas tabelas (decisão 2). O role vem do endpoint usado e não de uma coluna, por isso um estagiário nunca recebe um token de professor.
+
+- O tenant_id vai dentro do token assinado: o servidor sabe a escola de cada pedido sem ir à base de dados, e o pedido não a consegue mudar (decisão 1).
+
+- Com o @TenantId, o Hibernate acrescenta o filtro da escola a todas as consultas dessas entidades. Sem tenant, o acesso falha com exceção e nunca devolve dados de todas as escolas.
+
+- HS256 com um segredo partilhado chega, porque quem emite e quem valida o token é a mesma aplicação.
+
+- 15 minutos limitam o tempo em que um token roubado serve, já que um JWT não se revoga antes de expirar.
+
+- Email desconhecido e palavra-passe errada dão a mesma resposta (401, "Email ou palavra-passe inválidos"), para o login não revelar que emails existem.
+
+**Alternativas rejeitadas:**
+
+- Email único por escola, UNIQUE(tenant_id, email): o login teria de pedir a escola, o que é mais um passo para o utilizador, sem ganho, porque os emails já são diferentes entre escolas.
+
+- Um só endpoint de login, que procura o email nas duas tabelas: o role passava a depender de onde o email foi encontrado, e um email que existisse nas duas tabelas ficava ambíguo.
+
+- Sessão no servidor (HttpSession com cookie): obriga a guardar estado no servidor e a proteger contra CSRF, e a escola teria de ser lida da sessão em cada pedido de outra forma. O JWT já leva o tenant_id assinado.
+
+- RS256, com um par de chaves: só compensa quando outro serviço tem de validar tokens sem os poder emitir. Aqui há um só serviço.
+
+- Token de longa duração (horas ou dias) sem refresh: um token roubado servia durante todo esse tempo.
+
+- Filtrar o tenant_id à mão em cada consulta (WHERE tenant_id = ?): basta uma consulta esquecida para uma escola ver os dados de outra, e nada avisa.
+
+**Custo:**
+
+- Um token não se revoga: o logout só apaga o token no cliente, e um token roubado serve até expirar (no máximo 15 minutos).
+
+- Com tokens de 15 minutos e sem refresh, o utilizador volta a fazer login a cada 15 minutos até ao passo 2.1.
+
+- Quem tiver o JWT_SECRET pode emitir tokens de qualquer escola e de qualquer papel. O segredo vive só na variável de ambiente, e a aplicação recusa arrancar se faltar ou tiver menos de 32 bytes (o mínimo para HS256). Trocar o segredo invalida todos os tokens em uso.
+
+- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: a pesquisa do login é a exceção assumida, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
+
+- A mesma pessoa não pode ter conta em duas escolas com o mesmo email. Como cada escola dá o seu email, não se espera que aconteça.
+
+- O frontend tem de saber que endpoint chamar: um ecrã de login por papel, ou uma escolha no mesmo ecrã.
 
 # Questões em aberto
 
