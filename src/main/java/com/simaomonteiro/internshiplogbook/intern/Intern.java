@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.TenantId;
 
 @Entity
 @Table(name = "intern")
@@ -19,6 +20,7 @@ public class Intern {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @TenantId
     @Column(name = "tenant_id", nullable = false, updatable = false)
     private Long tenantId;
 
@@ -39,8 +41,7 @@ public class Intern {
     protected Intern() {
     }
 
-    public Intern(Long tenantId, String name, String email, String passwordHash) {
-        this.tenantId = tenantId;
+    public Intern(String name, String email, String passwordHash) {
         this.name = name;
         this.email = email;
         this.passwordHash = passwordHash;
