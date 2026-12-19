@@ -1,0 +1,122 @@
+package com.simaomonteiro.internshiplogbook;
+
+import com.simaomonteiro.internshiplogbook.security.TokenClaims;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.function.Supplier;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.client.RestClient;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+// um so contentor e um so contexto Spring para todos os testes de integracao
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+public abstract class IntegrationTest {
+
+    static final String JWT_SECRET = "segredo-dos-testes-com-mais-de-32-bytes";
+
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16");
+
+    static {
+        POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("jwt.secret", () -> JWT_SECRET);
+    }
+
+    @Value("${local.server.port}")
+    int port;
+
+    @Autowired
+    protected JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    protected PasswordEncoder passwordEncoder;
+
+    @BeforeEach
+    void cleanDatabase() {
+        jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor RESTART IDENTITY CASCADE");
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    static SecretKey secretKey(String secret) {
+        return new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+    }
+
+    // nao lanca excecao em 4xx e 5xx, para os testes verem o estado da resposta
+    protected RestClient api() {
+        return RestClient.builder()
+                .baseUrl("http://localhost:" + port)
+                .defaultStatusHandler(status -> true, (request, response) -> {
+                })
+                .build();
+    }
+
+    protected record LoginResponse(String accessToken, long expiresIn) {
+    }
+
+    protected RestClient.ResponseSpec login(String endpoint, String email, String password) {
+        return api().post()
+                .uri("/api/auth/{endpoint}/login", endpoint)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("email", email, "password", password))
+                .retrieve();
+    }
+
+    protected String accessToken(String endpoint, String email, String password) {
+        return login(endpoint, email, password).body(LoginResponse.class).accessToken();
+    }
+
+    // os dados de teste entram por SQL porque o repositorio so grava com uma escola na sessao
+    protected long insertSchool(String name) {
+        return jdbcTemplate.queryForObject("INSERT INTO school (name) VALUES (?) RETURNING id", Long.class, name);
+    }
+
+    protected long insertIntern(long tenantId, String name, String email, String password) {
+        return jdbcTemplate.queryForObject(
+                "INSERT INTO intern (tenant_id, name, email, password_hash) VALUES (?, ?, ?, ?) RETURNING id",
+                Long.class, tenantId, name, email, passwordEncoder.encode(password));
+    }
+
+    protected long insertSupervisor(long tenantId, String name, String email, String password) {
+        return jdbcTemplate.queryForObject(
+                "INSERT INTO school_supervisor (tenant_id, name, email, password_hash) VALUES (?, ?, ?, ?) RETURNING id",
+                Long.class, tenantId, name, email, passwordEncoder.encode(password));
+    }
+
+    // poe na thread do teste a mesma autenticacao que o filtro do resource server poe num pedido com JWT
+    protected <T> T asTenant(long tenantId, Supplier<T> action) {
+        Jwt jwt = Jwt.withTokenValue("teste")
+                .header("alg", "HS256")
+                .claim(TokenClaims.TENANT_ID, tenantId)
+                .build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+        try {
+            return action.get();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+}

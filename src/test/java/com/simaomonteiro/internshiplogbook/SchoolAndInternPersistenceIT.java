@@ -5,41 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.simaomonteiro.internshiplogbook.intern.Intern;
 import com.simaomonteiro.internshiplogbook.intern.InternRepository;
-import com.simaomonteiro.internshiplogbook.school.School;
 import com.simaomonteiro.internshiplogbook.school.SchoolRepository;
-import jakarta.persistence.EntityManager;
+import com.simaomonteiro.internshiplogbook.tenant.MissingTenantException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.springframework.transaction.support.TransactionTemplate;
 
-@Testcontainers
-@SpringBootTest
-@Transactional
-class SchoolAndInternPersistenceIT {
-
-    @Container
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16");
-
-    @DynamicPropertySource
-    static void datasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-    }
-
-    @Autowired
-    JdbcTemplate jdbcTemplate;
-
-    @Autowired
-    EntityManager entityManager;
+class SchoolAndInternPersistenceIT extends IntegrationTest {
 
     @Autowired
     SchoolRepository schoolRepository;
@@ -47,39 +20,80 @@ class SchoolAndInternPersistenceIT {
     @Autowired
     InternRepository internRepository;
 
+    @Autowired
+    TransactionTemplate transactionTemplate;
+
     @Test
     void migrationsAreApplied() {
         Integer applied = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM flyway_schema_history WHERE version = '1' AND success", Integer.class);
+                "SELECT count(*) FROM flyway_schema_history WHERE version IN ('1', '2') AND success", Integer.class);
 
-        assertThat(applied).isEqualTo(1);
+        assertThat(applied).isEqualTo(2);
     }
 
     @Test
     void savesAndReadsSchoolAndIntern() {
-        School school = schoolRepository.save(new School("Escola Secundaria de Teste"));
-        Intern intern = internRepository.save(
-                new Intern(school.getId(), "Ana Silva", "ana@example.com", "hash"));
+        long schoolId = insertSchool("Escola Secundaria de Teste");
 
-        // sem isto o find devolvia as instancias em cache em vez de ler da base de dados
-        entityManager.flush();
-        entityManager.clear();
+        Intern intern = asTenant(schoolId, () -> internRepository.save(new Intern("Ana Silva", "ana@example.com", "hash")));
 
-        School savedSchool = schoolRepository.findById(school.getId()).orElseThrow();
-        Intern savedIntern = internRepository.findById(intern.getId()).orElseThrow();
+        asTenant(schoolId, () -> transactionTemplate.execute(status -> {
+            Intern savedIntern = internRepository.findById(intern.getId()).orElseThrow();
 
-        assertThat(savedSchool.getName()).isEqualTo("Escola Secundaria de Teste");
-        assertThat(savedIntern.getTenantId()).isEqualTo(school.getId());
-        assertThat(savedIntern.getSchool().getName()).isEqualTo("Escola Secundaria de Teste");
-        assertThat(savedIntern.getName()).isEqualTo("Ana Silva");
-        assertThat(savedIntern.getEmail()).isEqualTo("ana@example.com");
-        assertThat(savedIntern.getPasswordHash()).isEqualTo("hash");
+            assertThat(schoolRepository.findById(schoolId).orElseThrow().getName())
+                    .isEqualTo("Escola Secundaria de Teste");
+            assertThat(savedIntern.getTenantId()).isEqualTo(schoolId);
+            assertThat(savedIntern.getSchool().getName()).isEqualTo("Escola Secundaria de Teste");
+            assertThat(savedIntern.getName()).isEqualTo("Ana Silva");
+            assertThat(savedIntern.getEmail()).isEqualTo("ana@example.com");
+            assertThat(savedIntern.getPasswordHash()).isEqualTo("hash");
+            return null;
+        }));
+    }
+
+    @Test
+    void savesInternWithTenantFromSession() {
+        long schoolId = insertSchool("Escola A");
+
+        Intern intern = asTenant(schoolId, () -> internRepository.save(new Intern("Ana Silva", "ana@example.com", "hash")));
+
+        Long tenantId = jdbcTemplate.queryForObject("SELECT tenant_id FROM intern WHERE id = ?", Long.class, intern.getId());
+        assertThat(tenantId).isEqualTo(schoolId);
     }
 
     @Test
     void rejectsInternWithUnknownTenant() {
-        assertThatThrownBy(() -> internRepository.saveAndFlush(
-                new Intern(-1L, "Ana Silva", "ana@example.com", "hash")))
+        assertThatThrownBy(() -> asTenant(-1L, () -> internRepository.saveAndFlush(
+                new Intern("Ana Silva", "ana@example.com", "hash"))))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void rejectsDuplicateInternEmail() {
+        long schoolA = insertSchool("Escola A");
+        long schoolB = insertSchool("Escola B");
+        insertIntern(schoolA, "Ana Silva", "ana@example.com", "segredo");
+
+        assertThatThrownBy(() -> insertIntern(schoolB, "Outra Ana", "ana@example.com", "segredo"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void readingInternWithoutTenantFails() {
+        long schoolId = insertSchool("Escola A");
+        long internId = insertIntern(schoolId, "Ana Silva", "ana@example.com", "segredo");
+
+        assertThatThrownBy(() -> internRepository.findById(internId))
+                .hasRootCauseInstanceOf(MissingTenantException.class);
+    }
+
+    @Test
+    void doesNotReadInternOfAnotherSchool() {
+        long schoolA = insertSchool("Escola A");
+        long schoolB = insertSchool("Escola B");
+        long internOfB = insertIntern(schoolB, "Bruno Costa", "bruno@example.com", "segredo");
+
+        assertThat(asTenant(schoolA, () -> internRepository.findById(internOfB))).isEmpty();
+        assertThat(asTenant(schoolB, () -> internRepository.findById(internOfB))).isPresent();
     }
 }
