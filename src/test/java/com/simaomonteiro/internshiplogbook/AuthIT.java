@@ -59,6 +59,17 @@ class AuthIT extends IntegrationTest {
     }
 
     @Test
+    void loginNormalizesEmail() {
+        long anaId = insertIntern(schoolA, "Ana Pereira", "ana@escola.pt", "palavra-passe-da-ana");
+
+        ResponseEntity<LoginResponse> response = login("intern", "Ana@Escola.PT ", "palavra-passe-da-ana")
+                .toEntity(LoginResponse.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(decode(response.getBody().accessToken()).getSubject()).isEqualTo(String.valueOf(anaId));
+    }
+
+    @Test
     void wrongPasswordAndUnknownEmailGiveSame401() {
         ResponseEntity<ProblemDetail> wrongPassword = login("intern", "ana@escola-b.pt", "palavra-passe-errada")
                 .toEntity(ProblemDetail.class);
@@ -91,6 +102,16 @@ class AuthIT extends IntegrationTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(response.getBody().getDetail()).isEqualTo(INVALID_CREDENTIALS);
+    }
+
+    // o PostgreSQL recusa o caracter NUL num texto, por isso a pesquisa do email rebenta com um erro inesperado
+    @Test
+    void unexpectedErrorDuringLoginGives500() {
+        ResponseEntity<String> response = login("intern", "ana\u0000@escola-b.pt", "palavra-passe-da-ana")
+                .toEntity(String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(response.getBody()).doesNotContain("SELECT", "invalid byte sequence");
     }
 
     @Test

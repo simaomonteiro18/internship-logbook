@@ -79,6 +79,24 @@ class SchoolAndInternPersistenceIT extends IntegrationTest {
     }
 
     @Test
+    void rejectsInternEmailWithUppercase() {
+        long schoolId = insertSchool("Escola A");
+
+        assertThatThrownBy(() -> insertIntern(schoolId, "Ana Silva", "Ana@escola.pt", "segredo"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_intern_email_lowercase");
+    }
+
+    @Test
+    void rejectsSupervisorEmailWithUppercase() {
+        long schoolId = insertSchool("Escola A");
+
+        assertThatThrownBy(() -> insertSupervisor(schoolId, "Carla Sousa", "Carla@escola.pt", "segredo"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_school_supervisor_email_lowercase");
+    }
+
+    @Test
     void readingInternWithoutTenantFails() {
         long schoolId = insertSchool("Escola A");
         long internId = insertIntern(schoolId, "Ana Silva", "ana@example.com", "segredo");

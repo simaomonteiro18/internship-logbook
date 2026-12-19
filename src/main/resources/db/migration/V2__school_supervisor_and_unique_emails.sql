@@ -4,9 +4,11 @@ CREATE TABLE school_supervisor (
     name          VARCHAR(255) NOT NULL,
     email         VARCHAR(255) NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
-    CONSTRAINT uk_school_supervisor_email UNIQUE (email)
+    CONSTRAINT uk_school_supervisor_email UNIQUE (email),
+    CONSTRAINT ck_school_supervisor_email_lowercase CHECK (email = lower(email))
 );
 
 CREATE INDEX idx_school_supervisor_tenant_id ON school_supervisor (tenant_id);
 
 ALTER TABLE intern ADD CONSTRAINT uk_intern_email UNIQUE (email);
+ALTER TABLE intern ADD CONSTRAINT ck_intern_email_lowercase CHECK (email = lower(email));

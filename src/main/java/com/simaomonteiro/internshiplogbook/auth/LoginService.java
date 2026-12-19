@@ -32,7 +32,7 @@ class LoginService {
     }
 
     LoginResponse login(Role role, String email, String password) {
-        Optional<Credentials> credentials = credentialsLookup.findByEmail(role, email);
+        Optional<Credentials> credentials = credentialsLookup.findByEmail(role, Emails.normalize(email));
 
         // compara sempre com um hash BCrypt, mesmo com email desconhecido, para o tempo de resposta nao revelar que emails existem
         String hash = credentials.map(Credentials::passwordHash).orElse(unknownEmailHash);
