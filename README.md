@@ -13,16 +13,20 @@ O Maven vem com o projeto (`./mvnw`).
 
 ## Arrancar
 
-As credenciais da base de dados vêm de variáveis de ambiente:
+As credenciais da base de dados e o segredo dos tokens vêm de variáveis de ambiente:
 
 | Variável      | Obrigatória | Valor por omissão                                     |
 |---------------|-------------|-------------------------------------------------------|
 | `DB_PASSWORD` | sim         |                                                       |
+| `JWT_SECRET`  | sim         |                                                       |
 | `DB_USERNAME` | não         | `internship_logbook`                                  |
 | `DB_URL`      | não         | `jdbc:postgresql://localhost:5432/internship_logbook` |
 
+O `JWT_SECRET` assina os tokens de login e tem de ter pelo menos 32 bytes. Se faltar ou for mais curto, a aplicação não arranca.
+
 ```bash
 export DB_PASSWORD=...
+export JWT_SECRET="$(openssl rand -base64 32)"
 docker compose up -d
 ./mvnw spring-boot:run
 ```
