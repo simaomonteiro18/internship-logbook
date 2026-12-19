@@ -53,19 +53,21 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - o CI passa no primeiro pull request.
 2. **Login e isolamento por escola** (decisoes 1 e 11 do design doc)
    - Dependencias: spring-boot-starter-security e spring-boot-starter-oauth2-resource-server (valida o JWT).
-   - Migracao `V2` (a `V1` nao se altera): tabela `school_supervisor` (id, tenant_id FK para school, name, email, password_hash) e UNIQUE(email) no `intern` e no `school_supervisor`.
+   - Migracao `V2` (a `V1` nao se altera): tabela `school_supervisor` (id, tenant_id FK para school, name, email, password_hash) e, no `intern` e no `school_supervisor`, UNIQUE(email) e CHECK (email = lower(email)). O mesmo email pode existir nas duas tabelas.
    - Entidade `SchoolSupervisor` igual ao `Intern`: `tenantId` e o dono da coluna; a relacao com `School` e so de leitura.
    - `@TenantId` no `tenantId` do `Intern` e do `SchoolSupervisor`. O tenant vem do JWT autenticado. Sem tenant, qualquer acesso a essas entidades falha com excecao e nunca devolve dados.
-   - `POST /api/auth/intern/login` e `POST /api/auth/supervisor/login`, com email e password no corpo. A pesquisa do email faz-se com JdbcTemplate, numa classe propria, porque e a unica consulta que atravessa escolas. A palavra-passe verifica-se com BCrypt. Devolve `accessToken` e `expiresIn`.
-   - Email desconhecido e palavra-passe errada dao os dois 401 com a mesma mensagem: "Email ou palavra-passe inválidos".
+   - `POST /api/auth/intern/login` e `POST /api/auth/supervisor/login`, com email e password no corpo. O email normaliza-se num unico sitio (trim e `toLowerCase(Locale.ROOT)`) antes da pesquisa. A pesquisa do email faz-se com JdbcTemplate, numa classe propria, porque e a unica consulta que atravessa escolas. A palavra-passe verifica-se com BCrypt. Devolve `accessToken` e `expiresIn`.
+   - Email desconhecido e palavra-passe errada dao os dois 401 com a mesma mensagem: "Email ou palavra-passe inválidos". Com email desconhecido compara-se na mesma com um hash BCrypt falso, para o tempo de resposta nao revelar que emails existem.
    - JWT HS256 de 15 minutos com `sub` (o id), `role` (INTERN ou SUPERVISOR) e `tenant_id`. O role vem do endpoint usado.
    - Segredo na variavel de ambiente `JWT_SECRET`. A aplicacao recusa arrancar se faltar ou tiver menos de 32 bytes.
-   - Tudo exige JWT, exceto `/api/auth/**` e `/actuator/health`.
+   - Tudo exige JWT, exceto `/api/auth/**`, `/actuator/health` e `/error` (para um 500 no login nao chegar ao cliente como 401).
    - `GET /api/interns`, so para SUPERVISOR: lista os estagiarios da escola do professor. Serve para provar o isolamento.
    - RLS fica para depois.
    - Criterios de aceitacao:
      - o login de estagiario devolve 200 e um JWT com role INTERN e o tenant_id certo; o login de professor faz o mesmo com SUPERVISOR;
      - palavra-passe errada e email desconhecido devolvem 401 com a mesma mensagem;
+     - o login com "Ana@Escola.PT " funciona para a conta ana@escola.pt; inserir por SQL um email com maiusculas e recusado pela base de dados;
+     - um erro inesperado no login devolve 500, e nao 401;
      - o email de um estagiario no endpoint de professores devolve 401;
      - `GET /api/interns` devolve 401 sem token, com token expirado e com token assinado com outro segredo; com token de INTERN devolve 403;
      - teste de fuga: com as escolas A e B, o professor de A so ve os estagiarios de A; um tenantId enviado no pedido, como parametro ou cabecalho, e ignorado;

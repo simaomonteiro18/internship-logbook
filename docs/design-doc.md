@@ -445,11 +445,15 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 ## 11. Login e sessão
 
-**Decisão:** O estagiário e o professor acompanhante entram com email e palavra-passe, cada um no seu endpoint (POST /api/auth/intern/login e POST /api/auth/supervisor/login). O email é único em todo o sistema, com UNIQUE(email) no intern e no school_supervisor. A palavra-passe é verificada com BCrypt e o login devolve um access token JWT de 15 minutos, assinado com HS256, com o segredo na variável de ambiente JWT_SECRET. O token leva sub (o id), role (INTERN ou SUPERVISOR, conforme o endpoint usado) e tenant_id. Em cada pedido, o tenant_id do token é passado ao Hibernate, que filtra as entidades com @TenantId. O refresh token fica para o passo 2.1.
+**Decisão:** O estagiário e o professor acompanhante entram com email e palavra-passe, cada um no seu endpoint (POST /api/auth/intern/login e POST /api/auth/supervisor/login). O email é único em cada tabela, com UNIQUE(email) no intern e no school_supervisor, e é guardado e comparado sempre em minúsculas. A palavra-passe é verificada com BCrypt e o login devolve um access token JWT de 15 minutos, assinado com HS256, com o segredo na variável de ambiente JWT_SECRET. O token leva sub (o id), role (INTERN ou SUPERVISOR, conforme o endpoint usado) e tenant_id. Em cada pedido, o tenant_id do token é passado ao Hibernate, que filtra as entidades com @TenantId. O refresh token fica para o passo 2.1.
 
 **Porquê:**
 
 - Os emails são institucionais e cada escola dá o seu, por isso o email chega para encontrar a pessoa e a escola. O login não precisa de pedir a escola, nem de um subdomínio por escola.
+
+- O email é único em cada tabela, e não no sistema todo: o mesmo email pode existir no intern e no school_supervisor. Os endpoints são separados, por isso o login nunca fica ambíguo, e, com emails institucionais, ninguém é estagiário e professor na mesma escola.
+
+- O email é normalizado (sem espaços nas pontas e em minúsculas) num único sítio do código, e o login procura o email já normalizado. Na prática, dois emails que só diferem nas maiúsculas são a mesma caixa de correio: sem a normalização, "Ana@Escola.pt" e "ana@escola.pt" seriam contas diferentes, ou o login falhava por causa de uma maiúscula. Um CHECK (email = lower(email)) em cada tabela faz a base de dados recusar um email com maiúsculas, venha de onde vier.
 
 - A pesquisa do email é a única consulta que atravessa escolas, porque antes do login ainda não há tenant. Fica numa classe própria, com JdbcTemplate, fora do filtro do Hibernate, para ser fácil de encontrar e de rever.
 
@@ -463,7 +467,7 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - 15 minutos limitam o tempo em que um token roubado serve, já que um JWT não se revoga antes de expirar.
 
-- Email desconhecido e palavra-passe errada dão a mesma resposta (401, "Email ou palavra-passe inválidos"), para o login não revelar que emails existem.
+- Email desconhecido e palavra-passe errada dão a mesma resposta (401, "Email ou palavra-passe inválidos"), para o login não revelar que emails existem. O tempo de resposta também não o revela: quando o email não existe, a palavra-passe é comparada na mesma com um hash BCrypt falso, e a resposta demora o mesmo que com uma palavra-passe errada.
 
 **Alternativas rejeitadas:**
 
@@ -488,6 +492,8 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 - Quem tiver o JWT_SECRET pode emitir tokens de qualquer escola e de qualquer papel. O segredo vive só na variável de ambiente, e a aplicação recusa arrancar se faltar ou tiver menos de 32 bytes (o mínimo para HS256). Trocar o segredo invalida todos os tokens em uso.
 
 - O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: a pesquisa do login é a exceção assumida, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
+
+- Todas as formas de gravar ou procurar um email têm de passar pela normalização. Uma gravação que a esqueça é recusada pelo CHECK; uma pesquisa que a esqueça não encontra o email, e não há erro que avise.
 
 - A mesma pessoa não pode ter conta em duas escolas com o mesmo email. Como cada escola dá o seu email, não se espera que aconteça.
 
