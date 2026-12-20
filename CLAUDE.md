@@ -51,7 +51,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - a aplicacao arranca e `/actuator/health` responde UP;
      - um teste de integracao com Testcontainers aplica as migracoes, grava uma escola e um estagiario e volta a le-los;
      - o CI passa no primeiro pull request.
-2. **Login e isolamento por escola** (decisoes 1 e 11 do design doc)
+2. **Login e isolamento por escola** (decisoes 1 e 11 do design doc) - feito
    - Dependencias: spring-boot-starter-security e spring-boot-starter-oauth2-resource-server (valida o JWT).
    - Migracao `V2` (a `V1` nao se altera): tabela `school_supervisor` (id, tenant_id FK para school, name, email, password_hash) e, no `intern` e no `school_supervisor`, UNIQUE(email) e CHECK (email = lower(email)). O mesmo email pode existir nas duas tabelas.
    - Entidade `SchoolSupervisor` igual ao `Intern`: `tenantId` e o dono da coluna; a relacao com `School` e so de leitura.
@@ -74,7 +74,29 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - sem tenant definido, ler um `Intern` pelo repositorio lanca excecao;
      - com `JWT_SECRET` curto, a aplicacao nao arranca.
 
-   2.1. **Refresh token**.
+   2.1. **Refresh token** (decisao 11 do design doc)
+   - Sem dependencias novas.
+   - Migracao `V3`: tabela `refresh_token` com id, tenant_id (FK para school), user_id, role (INTERN ou SUPERVISOR), token_hash (SHA-256 em hex, UNIQUE), session_started_at, expires_at, used_at, revoked_at e created_at. O token em claro nunca e guardado.
+   - O token e aleatorio, com 32 bytes de SecureRandom, codificado em base64url.
+   - O login passa a criar tambem um refresh token e a envia-lo no cookie `refresh_token`: HttpOnly, Secure, SameSite=Strict, Path=/api/auth, Max-Age igual a validade do token.
+   - Validade: expires_at = min(agora + 7 dias, session_started_at + 30 dias).
+   - `POST /api/auth/refresh` le o cookie, calcula o SHA-256 e procura o token com JdbcTemplate, numa classe propria (e a segunda consulta que atravessa escolas):
+     - nao existe, esta revogado ou expirou: 401;
+     - ja foi usado (used_at preenchido): revoga todos os refresh tokens desse user_id e role, e devolve 401;
+     - valido: marca-o como usado, cria um novo com o mesmo session_started_at, devolve um novo access token e o novo cookie.
+     - Tudo isto numa so transacao.
+   - `POST /api/auth/logout` revoga o refresh token do cookie, limpa o cookie e devolve 204. Funciona tambem sem cookie ou com um token ja revogado.
+   - A hora vem de um bean `java.time.Clock`, para os testes poderem avancar o tempo.
+   - A limpeza dos tokens expirados fica para o passo 5.
+   - Criterios de aceitacao:
+     - o login devolve o cookie `refresh_token` com HttpOnly, Secure, SameSite=Strict e Path=/api/auth;
+     - o refresh devolve um access token novo, com o role e o tenant_id certos, e um cookie diferente do anterior;
+     - reutilizar um refresh token ja usado devolve 401, e a partir dai o token mais recente desse utilizador tambem deixa de funcionar;
+     - um token sem uso ha mais de 7 dias devolve 401;
+     - com refreshes regulares, a sessao continua ate 30 dias depois do login e termina nesse momento;
+     - depois do logout, o refresh com esse cookie devolve 401;
+     - a tabela so guarda o hash: o valor do cookie nao aparece em nenhuma coluna;
+     - os refresh tokens de um estagiario e de um professor com o mesmo id nao se misturam: revogar os de um nao afeta os do outro.
 
 3. **Registos de horas**: entidade `HourRegistry` com a maquina de estados, testes de todas as transicoes (permitidas e proibidas) e total de horas APPROVED.
 4. **Acesso do tutor por link**: `TutorLink`, hash SHA-256, sessao curta, menor privilegio.
