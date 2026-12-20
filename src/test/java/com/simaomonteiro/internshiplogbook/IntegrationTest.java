@@ -2,6 +2,9 @@ package com.simaomonteiro.internshiplogbook;
 
 import com.simaomonteiro.internshiplogbook.security.TokenClaims;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.function.Supplier;
 import javax.crypto.SecretKey;
@@ -16,9 +19,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -51,9 +58,25 @@ public abstract class IntegrationTest {
     @Autowired
     protected PasswordEncoder passwordEncoder;
 
+    static final Instant START = Instant.parse("2026-09-14T09:00:00Z");
+    static final MutableClock CLOCK = new MutableClock(START);
+
+    // substitui o Clock da aplicacao em todos os testes de integracao, para continuarem a partilhar o mesmo contexto
+    @TestBean(methodName = "testClock")
+    Clock clock;
+
+    static Clock testClock() {
+        return CLOCK;
+    }
+
+    @BeforeEach
+    void resetClock() {
+        CLOCK.set(START);
+    }
+
     @BeforeEach
     void cleanDatabase() {
-        jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor RESTART IDENTITY CASCADE");
+        jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor, refresh_token RESTART IDENTITY CASCADE");
     }
 
     @AfterEach
@@ -63,6 +86,15 @@ public abstract class IntegrationTest {
 
     static SecretKey secretKey(String secret) {
         return new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+    }
+
+    // decoder independente do da aplicacao, para provar que o token vem assinado com o JWT_SECRET
+    protected static Jwt decode(String token) {
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(secretKey(JWT_SECRET)).build();
+        JwtTimestampValidator timestamps = new JwtTimestampValidator(Duration.ZERO);
+        timestamps.setClock(CLOCK);
+        decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(timestamps));
+        return decoder.decode(token);
     }
 
     // nao lanca excecao em 4xx e 5xx, para os testes verem o estado da resposta

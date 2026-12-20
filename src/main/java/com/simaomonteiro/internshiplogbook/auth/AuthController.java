@@ -1,8 +1,11 @@
 package com.simaomonteiro.internshiplogbook.auth;
 
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -15,24 +18,59 @@ import org.springframework.web.bind.annotation.RestController;
 class AuthController {
 
     private final LoginService loginService;
+    private final RefreshTokenService refreshTokenService;
 
-    AuthController(LoginService loginService) {
+    AuthController(LoginService loginService, RefreshTokenService refreshTokenService) {
         this.loginService = loginService;
+        this.refreshTokenService = refreshTokenService;
     }
 
     @PostMapping("/intern/login")
-    LoginResponse internLogin(@Valid @RequestBody LoginRequest request) {
-        return loginService.login(Role.INTERN, request.email(), request.password());
+    ResponseEntity<LoginResponse> internLogin(@Valid @RequestBody LoginRequest request) {
+        return withRefreshCookie(loginService.login(Role.INTERN, request.email(), request.password()));
     }
 
     @PostMapping("/supervisor/login")
-    LoginResponse supervisorLogin(@Valid @RequestBody LoginRequest request) {
-        return loginService.login(Role.SUPERVISOR, request.email(), request.password());
+    ResponseEntity<LoginResponse> supervisorLogin(@Valid @RequestBody LoginRequest request) {
+        return withRefreshCookie(loginService.login(Role.SUPERVISOR, request.email(), request.password()));
+    }
+
+    @PostMapping("/refresh")
+    ResponseEntity<LoginResponse> refresh(
+            @CookieValue(name = RefreshTokenCookie.NAME, required = false) String refreshToken) {
+        if (refreshToken == null || refreshToken.isEmpty()) {
+            throw new InvalidRefreshTokenException();
+        }
+        return refreshTokenService.rotate(refreshToken)
+                .map(this::withRefreshCookie)
+                .orElseThrow(InvalidRefreshTokenException::new);
+    }
+
+    @PostMapping("/logout")
+    ResponseEntity<Void> logout(@CookieValue(name = RefreshTokenCookie.NAME, required = false) String refreshToken) {
+        if (refreshToken != null && !refreshToken.isEmpty()) {
+            refreshTokenService.revoke(refreshToken);
+        }
+        return ResponseEntity.noContent()
+                .header(HttpHeaders.SET_COOKIE, RefreshTokenCookie.cleared().toString())
+                .build();
     }
 
     @ExceptionHandler(InvalidCredentialsException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     ProblemDetail invalidCredentials(InvalidCredentialsException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, exception.getMessage());
+    }
+
+    @ExceptionHandler(InvalidRefreshTokenException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    ProblemDetail invalidRefreshToken(InvalidRefreshTokenException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, exception.getMessage());
+    }
+
+    private ResponseEntity<LoginResponse> withRefreshCookie(IssuedSession session) {
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, RefreshTokenCookie.of(session.refreshToken()).toString())
+                .body(session.accessToken());
     }
 }

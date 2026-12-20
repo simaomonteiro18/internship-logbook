@@ -445,7 +445,9 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 ## 11. Login e sessão
 
-**Decisão:** O estagiário e o professor acompanhante entram com email e palavra-passe, cada um no seu endpoint (POST /api/auth/intern/login e POST /api/auth/supervisor/login). O email é único em cada tabela, com UNIQUE(email) no intern e no school_supervisor, e é guardado e comparado sempre em minúsculas. A palavra-passe é verificada com BCrypt e o login devolve um access token JWT de 15 minutos, assinado com HS256, com o segredo na variável de ambiente JWT_SECRET. O token leva sub (o id), role (INTERN ou SUPERVISOR, conforme o endpoint usado) e tenant_id. Em cada pedido, o tenant_id do token é passado ao Hibernate, que filtra as entidades com @TenantId. O refresh token fica para o passo 2.1.
+**Decisão:** O estagiário e o professor acompanhante entram com email e palavra-passe, cada um no seu endpoint (POST /api/auth/intern/login e POST /api/auth/supervisor/login). O email é único em cada tabela, com UNIQUE(email) no intern e no school_supervisor, e é guardado e comparado sempre em minúsculas. A palavra-passe é verificada com BCrypt e o login devolve um access token JWT de 15 minutos, assinado com HS256, com o segredo na variável de ambiente JWT_SECRET. O token leva sub (o id), role (INTERN ou SUPERVISOR, conforme o endpoint usado) e tenant_id. Em cada pedido, o tenant_id do token é passado ao Hibernate, que filtra as entidades com @TenantId.
+
+O login devolve também um refresh token, num cookie HttpOnly, Secure, SameSite=Strict e com Path=/api/auth. O refresh token é um valor aleatório de 32 bytes; na tabela refresh_token guarda-se o seu hash SHA-256, com o utilizador (user_id e role), o tenant_id, o início da sessão e as datas de validade, uso e revogação. Em POST /api/auth/refresh, o token é trocado por um access token novo e por um refresh token novo, e o antigo fica marcado como usado. A sessão é deslizante: cada refresh token vale 7 dias, sem passar dos 30 dias desde o login. Se um token já usado voltar a aparecer, todos os refresh tokens desse utilizador são revogados. POST /api/auth/logout revoga o refresh token do cookie e limpa o cookie.
 
 **Porquê:**
 
@@ -455,7 +457,7 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - O email é normalizado (sem espaços nas pontas e em minúsculas) num único sítio do código, e o login procura o email já normalizado. Na prática, dois emails que só diferem nas maiúsculas são a mesma caixa de correio: sem a normalização, "Ana@Escola.pt" e "ana@escola.pt" seriam contas diferentes, ou o login falhava por causa de uma maiúscula. Um CHECK (email = lower(email)) em cada tabela faz a base de dados recusar um email com maiúsculas, venha de onde vier.
 
-- A pesquisa do email é a única consulta que atravessa escolas, porque antes do login ainda não há tenant. Fica numa classe própria, com JdbcTemplate, fora do filtro do Hibernate, para ser fácil de encontrar e de rever.
+- A pesquisa do email atravessa escolas, porque antes do login ainda não há tenant. Fica numa classe própria, com JdbcTemplate, fora do filtro do Hibernate, para ser fácil de encontrar e de rever. A pesquisa do refresh token é a segunda consulta nestas condições (ver abaixo).
 
 - Dois endpoints, porque são duas tabelas (decisão 2). O role vem do endpoint usado e não de uma coluna, por isso um estagiário nunca recebe um token de professor.
 
@@ -466,6 +468,22 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 - HS256 com um segredo partilhado chega, porque quem emite e quem valida o token é a mesma aplicação.
 
 - 15 minutos limitam o tempo em que um token roubado serve, já que um JWT não se revoga antes de expirar.
+
+- O refresh token evita um login a cada 15 minutos. Ao contrário do access token, está guardado numa tabela, por isso pode ser revogado; e só é consultado no refresh, não em cada pedido.
+
+- Cookie HttpOnly: o JavaScript da página não consegue ler o refresh token, por isso um XSS não o leva. Secure: só viaja por HTTPS. SameSite=Strict: o browser não o envia em pedidos que venham de outro site, o que protege o refresh e o logout contra CSRF. Path=/api/auth: só é enviado aos endpoints de autenticação, e não em todos os pedidos à API.
+
+- Guarda-se o hash SHA-256, e não o token: quem ler a tabela (num backup, por exemplo) não consegue usar os tokens. Pelas mesmas razões do TutorLink (decisão 4), SHA-256 e não BCrypt: deixa procurar com WHERE token_hash = ?, e um token aleatório de 32 bytes não precisa da lentidão do BCrypt.
+
+- Sessão deslizante de 7 dias: quem usa o sistema pelo menos uma vez por semana não volta a fazer login, e um token esquecido deixa de servir ao fim de 7 dias sem uso. O limite de 30 dias desde o login obriga a voltar a introduzir a palavra-passe pelo menos uma vez por mês, mesmo com uso diário, e limita o tempo que uma sessão roubada pode ser mantida viva.
+
+- Rotação com deteção de reutilização: cada refresh token só serve uma vez. Se um token já usado reaparece, ou o utilizador ou um atacante tem uma cópia antiga, e o servidor não sabe qual dos dois. Revogar todos os refresh tokens desse utilizador corta a sessão aos dois; o utilizador legítimo volta a fazer login, o atacante não consegue.
+
+- A troca (procurar o token, marcá-lo como usado e criar o novo) é feita numa só transação, com o token bloqueado enquanto dura. Dois pedidos com o mesmo token não geram dois tokens novos: o segundo vê-o já usado.
+
+- O utilizador do refresh token é identificado por user_id e role, porque um estagiário e um professor podem ter o mesmo id (são tabelas diferentes, decisão 2). Revogar os tokens de um nunca toca nos do outro.
+
+- A pesquisa do refresh token também atravessa escolas: o pedido de refresh chega sem access token válido, por isso ainda não há tenant. O tenant_id do novo access token vem da linha do refresh token, nunca do pedido (decisão 1).
 
 - Email desconhecido e palavra-passe errada dão a mesma resposta (401, "Email ou palavra-passe inválidos"), para o login não revelar que emails existem. O tempo de resposta também não o revela: quando o email não existe, a palavra-passe é comparada na mesma com um hash BCrypt falso, e a resposta demora o mesmo que com uma palavra-passe errada.
 
@@ -481,17 +499,35 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - Token de longa duração (horas ou dias) sem refresh: um token roubado servia durante todo esse tempo.
 
+- Refresh token no localStorage, enviado no corpo do pedido: qualquer script na página o consegue ler, por isso um XSS levava a sessão até 30 dias.
+
+- Refresh token como JWT de longa duração, sem tabela: não se revoga, nem no logout nem quando é reutilizado.
+
+- SameSite=Lax: deixa o cookie seguir na navegação vinda de outro site, o que o refresh não precisa. Strict é mais restritivo e o custo (abaixo) é aceitável.
+
+- Sessão sem limite total, só deslizante: com uso regular, um token roubado podia ser mantido vivo para sempre.
+
+- Na reutilização, recusar só o token reutilizado: o atacante que fez o refresh primeiro ficava com uma sessão válida.
+
 - Filtrar o tenant_id à mão em cada consulta (WHERE tenant_id = ?): basta uma consulta esquecida para uma escola ver os dados de outra, e nada avisa.
 
 **Custo:**
 
-- Um token não se revoga: o logout só apaga o token no cliente, e um token roubado serve até expirar (no máximo 15 minutos).
+- O access token não se revoga: o logout revoga o refresh token, mas o access token já emitido serve até expirar (no máximo 15 minutos).
 
-- Com tokens de 15 minutos e sem refresh, o utilizador volta a fazer login a cada 15 minutos até ao passo 2.1.
+- O frontend e a API têm de estar no mesmo site (o mesmo domínio registável, por exemplo app.escola.pt e api.escola.pt), por causa do SameSite=Strict. Com domínios diferentes, o browser não envia o cookie e o refresh deixa de funcionar.
+
+- Duas abas a fazer refresh ao mesmo tempo com o mesmo cookie: a segunda apresenta um token que a primeira já usou, e isso dispara a revogação de todos os refresh tokens do utilizador, que tem de voltar a fazer login. Por isso o frontend faz um refresh de cada vez (os pedidos de refresh em curso esperam pelo primeiro e usam o resultado dele).
+
+- A pesquisa do refresh token é a segunda consulta que atravessa escolas, com os mesmos riscos da pesquisa do login: fica fora do filtro do Hibernate e tem de ser revista à mão.
+
+- A tabela refresh_token cresce a cada refresh. A limpeza dos tokens expirados é um job agendado (passo 5); até lá, as linhas acumulam-se.
+
+- A hora vem de um Clock injetado, e não de Instant.now(), para os testes poderem avançar 7 ou 30 dias. Código novo que calcule validades tem de usar o mesmo Clock.
 
 - Quem tiver o JWT_SECRET pode emitir tokens de qualquer escola e de qualquer papel. O segredo vive só na variável de ambiente, e a aplicação recusa arrancar se faltar ou tiver menos de 32 bytes (o mínimo para HS256). Trocar o segredo invalida todos os tokens em uso.
 
-- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: a pesquisa do login é a exceção assumida, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
+- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login e do refresh token são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
 
 - Todas as formas de gravar ou procurar um email têm de passar pela normalização. Uma gravação que a esqueça é recusada pelo CHECK; uma pesquisa que a esqueça não encontra o email, e não há erro que avise.
 

@@ -4,7 +4,8 @@ import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-// unica consulta que atravessa escolas: antes do login ainda nao ha tenant, por isso fica fora do filtro do Hibernate
+// consulta que atravessa escolas (a outra e o RefreshTokenStore): antes do login ainda nao ha tenant, por isso fica
+// fora do filtro do Hibernate
 @Component
 class CredentialsLookup {
 
