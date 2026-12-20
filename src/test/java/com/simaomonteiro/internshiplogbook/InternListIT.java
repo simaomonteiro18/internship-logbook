@@ -2,6 +2,7 @@ package com.simaomonteiro.internshiplogbook;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +43,7 @@ class InternListIT extends IntegrationTest {
 
     @Test
     void withExpiredTokenGives401() {
-        Instant issuedAt = Instant.now().minus(1, ChronoUnit.HOURS);
+        Instant issuedAt = CLOCK.instant().minus(1, ChronoUnit.HOURS);
         String expired = signedToken(JWT_SECRET, issuedAt, issuedAt.plus(15, ChronoUnit.MINUTES));
 
         assertThat(listInterns(expired).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -50,10 +51,22 @@ class InternListIT extends IntegrationTest {
 
     @Test
     void withTokenSignedWithAnotherSecretGives401() {
-        Instant now = Instant.now();
+        Instant now = CLOCK.instant();
         String forged = signedToken("outro-segredo-com-mais-de-32-bytes-tambem", now, now.plus(15, ChronoUnit.MINUTES));
 
         assertThat(listInterns(forged).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    // so o MutableClock anda: se o decoder usasse a hora do sistema, o token seria aceite nos dois pedidos
+    @Test
+    void accessTokenIsAcceptedAtFourteenMinutesAndRefusedAtSixteen() {
+        String token = accessToken("supervisor", "carla@escola-a.pt", "palavra-passe-da-carla");
+
+        CLOCK.advance(Duration.ofMinutes(14));
+        assertThat(listInterns(token).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        CLOCK.advance(Duration.ofMinutes(2));
+        assertThat(listInterns(token).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
     @Test

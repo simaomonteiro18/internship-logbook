@@ -9,7 +9,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 
 class AuthIT extends IntegrationTest {
 
@@ -119,9 +118,5 @@ class AuthIT extends IntegrationTest {
         ResponseEntity<String> response = login("intern", "ana@escola-b.pt", "").toEntity(String.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-    }
-
-    private Jwt decode(String token) {
-        return NimbusJwtDecoder.withSecretKey(secretKey(JWT_SECRET)).build().decode(token);
     }
 }

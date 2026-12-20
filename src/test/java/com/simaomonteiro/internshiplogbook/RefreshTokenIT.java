@@ -22,7 +22,6 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.web.client.RestClient;
 
 class RefreshTokenIT extends IntegrationTest {
@@ -324,10 +323,6 @@ class RefreshTokenIT extends IntegrationTest {
         List<String> setCookies = response.getHeaders().get(HttpHeaders.SET_COOKIE);
         assertThat(setCookies).hasSize(1);
         return new Session(response.getBody(), SetCookie.parse(setCookies.getFirst()));
-    }
-
-    private Jwt decode(String token) {
-        return NimbusJwtDecoder.withSecretKey(secretKey(JWT_SECRET)).build().decode(token);
     }
 
     private static String sha256Hex(String value) throws Exception {
