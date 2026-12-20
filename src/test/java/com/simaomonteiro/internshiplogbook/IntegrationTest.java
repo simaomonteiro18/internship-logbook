@@ -2,6 +2,9 @@ package com.simaomonteiro.internshiplogbook;
 
 import com.simaomonteiro.internshiplogbook.security.TokenClaims;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.function.Supplier;
 import javax.crypto.SecretKey;
@@ -19,6 +22,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -51,9 +55,25 @@ public abstract class IntegrationTest {
     @Autowired
     protected PasswordEncoder passwordEncoder;
 
+    static final MutableClock CLOCK = new MutableClock(Instant.now());
+
+    // substitui o Clock da aplicacao em todos os testes de integracao, para continuarem a partilhar o mesmo contexto
+    @TestBean(methodName = "testClock")
+    Clock clock;
+
+    static Clock testClock() {
+        return CLOCK;
+    }
+
+    // a hora real, e nao uma data fixa, porque o JwtDecoder valida a expiracao do access token com a hora do sistema
+    @BeforeEach
+    void resetClock() {
+        CLOCK.set(Instant.now().truncatedTo(ChronoUnit.SECONDS));
+    }
+
     @BeforeEach
     void cleanDatabase() {
-        jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor RESTART IDENTITY CASCADE");
+        jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor, refresh_token RESTART IDENTITY CASCADE");
     }
 
     @AfterEach

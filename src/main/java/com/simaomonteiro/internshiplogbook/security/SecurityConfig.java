@@ -17,7 +17,11 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 @Configuration
 @EnableConfigurationProperties(JwtProperties.class)
@@ -26,7 +30,8 @@ class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
-                // sem cookies de sessao: o token vai no cabecalho Authorization, por isso nao ha CSRF a proteger
+                // o access token vai no cabecalho Authorization; o unico cookie e o do refresh token, SameSite=Strict,
+                // que o browser nao envia em pedidos vindos de outro site, por isso nao ha CSRF a proteger
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
@@ -36,8 +41,17 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/interns").hasRole(Role.SUPERVISOR.name())
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer
+                        .bearerTokenResolver(bearerTokenResolver())
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));
         return http.build();
+    }
+
+    // o filtro do resource server recusa um Bearer expirado mesmo em rotas permitAll; o refresh e chamado
+    // precisamente quando o access token expirou, por isso em /api/auth/** o cabecalho Authorization e ignorado
+    private static BearerTokenResolver bearerTokenResolver() {
+        DefaultBearerTokenResolver resolver = new DefaultBearerTokenResolver();
+        RequestMatcher authEndpoints = PathPatternRequestMatcher.withDefaults().matcher("/api/auth/**");
+        return request -> authEndpoints.matches(request) ? null : resolver.resolve(request);
     }
 
     @Bean
