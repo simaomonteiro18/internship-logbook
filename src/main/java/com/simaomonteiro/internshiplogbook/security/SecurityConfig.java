@@ -43,6 +43,7 @@ class SecurityConfig {
                         // sem isto, um erro num pedido sem token (por exemplo, um 500 no login) chegava ao cliente como 401
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/interns").hasRole(Role.SUPERVISOR.name())
+                        .requestMatchers("/api/internships/**").hasRole(Role.INTERN.name())
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .bearerTokenResolver(bearerTokenResolver())
