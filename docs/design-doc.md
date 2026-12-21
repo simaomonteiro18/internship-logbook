@@ -193,6 +193,8 @@ erDiagram
 
 **Porquê:** Com a tabela partilhada, cada alteração é uma migração Flyway que corre uma única vez, seja qual for o número de escolas. Cada escola nova no sistema corresponde a uma linha na tabela de escolas, com um tenant_id único que serve de identificador.
 
+As ligações entre tabelas com tenant_id usam chaves estrangeiras compostas, (tenant_id, id), que são mais uma camada de isolamento: a base de dados recusa uma linha que aponte para uma linha de outra escola, por exemplo um estágio da escola B com um estagiário da escola A. O @TenantId e o RLS não fazem isto: decidem que linhas cada pedido vê (e, no RLS, que linhas escreve), mas não verificam a escola da linha para onde uma chave estrangeira aponta.
+
 **Alternativa rejeitada:**
 
 - Um esquema próprio para cada escola, onde uma migração corre uma vez por cada escola que exista no sistema. Um esquema por escola dava isolamento natural (uma query mal escrita só via a própria escola) e permitia restaurar o backup de uma só escola. Mesmo assim foi rejeitado, porque cada alteração obrigava a uma migração por escola.
@@ -206,6 +208,8 @@ erDiagram
   - @TenantId na entidade JPA
 
   - política RLS na migração
+
+  - UNIQUE (tenant_id, id), para outras tabelas poderem apontar para ela, e chaves estrangeiras compostas (tenant_id, …) para as tabelas com tenant_id para onde ela aponta
 
   - teste de fuga no CI
 
@@ -550,6 +554,8 @@ O login devolve também um refresh token, num cookie HttpOnly, Secure, SameSite=
 - A hora vem de um Clock injetado, e não de Instant.now(), para os testes poderem avançar 7 ou 30 dias. Código novo que calcule validades tem de usar o mesmo Clock.
 
 - Quem tiver o JWT_SECRET pode emitir tokens de qualquer escola e de qualquer papel. O segredo vive só na variável de ambiente, e a aplicação recusa arrancar se faltar ou tiver menos de 32 bytes (o mínimo para HS256). Trocar o segredo invalida todos os tokens em uso.
+
+- Os repositórios do Spring Data são criados no primeiro uso (bootstrap-mode lazy), e não no arranque. Ao criar um repositório, o Spring Data abre uma sessão para procurar as consultas de cada método; o @TenantId falha fechado, e no arranque ainda não há escola na sessão, por isso a aplicação não arrancava. O custo é que um erro numa consulta (um nome de método errado, por exemplo) só aparece quando o repositório é usado pela primeira vez, e não no arranque. São os testes de integração, que usam todos os métodos dos repositórios, que o apanham no CI.
 
 - O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login e do refresh token são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
 

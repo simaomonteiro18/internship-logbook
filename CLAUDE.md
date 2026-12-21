@@ -33,6 +33,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
 ## Regras do dominio que nunca se quebram
 
 - `tenant_id` vem sempre da sessao (JWT, ou linha do `TutorLink` no caso do tutor), nunca do pedido. Todas as tabelas, exceto `school`, tem `tenant_id`.
+- As ligacoes entre tabelas com `tenant_id` usam FKs compostas `(tenant_id, id)`: cada tabela referenciada tem `UNIQUE (tenant_id, id)`, para a base de dados recusar uma linha que aponte para outra escola.
 - Um registo de horas aprovado nunca se edita nem apaga: passa a REVERSED e cria-se um novo. Totais somam so APPROVED.
 - As transicoes de estado ficam em metodos da propria entidade e lancam excecao quando nao sao permitidas.
 - Nenhum email e enviado dentro de um `@Transactional`: grava-se uma linha no outbox.
@@ -100,7 +101,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
 
 3. **Registos de horas** (decisoes 1 e 3 do design doc)
    - Sem dependencias novas.
-   - Migracao `V4`, todas as tabelas com tenant_id FK para school:
+   - Migracao `V4`, todas as tabelas com tenant_id FK para school, e FKs compostas (tenant_id, id) nas ligacoes entre tabelas com tenant_id (com UNIQUE (tenant_id, id) no intern e no school_supervisor, por ALTER TABLE):
      - `company` (id, tenant_id, name);
      - `company_tutor` (id, tenant_id, company_id, name, email com CHECK em minusculas);
      - `internship` (id, tenant_id, intern_id, supervisor_id, tutor_id, company_id, start_date, end_date, required_hours);
