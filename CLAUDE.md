@@ -74,7 +74,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - sem tenant definido, ler um `Intern` pelo repositorio lanca excecao;
      - com `JWT_SECRET` curto, a aplicacao nao arranca.
 
-   2.1. **Refresh token** (decisao 11 do design doc)
+   2.1. **Refresh token** (decisao 11 do design doc) - feito
    - Sem dependencias novas.
    - Migracao `V3`: tabela `refresh_token` com id, tenant_id (FK para school), user_id, role (INTERN ou SUPERVISOR), token_hash (SHA-256 em hex, UNIQUE), session_started_at, expires_at, used_at, revoked_at e created_at. O token em claro nunca e guardado.
    - O token e aleatorio, com 32 bytes de SecureRandom, codificado em base64url.
@@ -98,9 +98,46 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - a tabela so guarda o hash: o valor do cookie nao aparece em nenhuma coluna;
      - os refresh tokens de um estagiario e de um professor com o mesmo id nao se misturam: revogar os de um nao afeta os do outro.
 
-3. **Registos de horas**: entidade `HourRegistry` com a maquina de estados, testes de todas as transicoes (permitidas e proibidas) e total de horas APPROVED.
+3. **Registos de horas** (decisoes 1 e 3 do design doc)
+   - Sem dependencias novas.
+   - Migracao `V4`, todas as tabelas com tenant_id FK para school:
+     - `company` (id, tenant_id, name);
+     - `company_tutor` (id, tenant_id, company_id, name, email com CHECK em minusculas);
+     - `internship` (id, tenant_id, intern_id, supervisor_id, tutor_id, company_id, start_date, end_date, required_hours);
+     - `hour_registry` (id, tenant_id, internship_id, work_date DATE, start_time TIME, end_time TIME, break_minutes, status, rejection_reason, validated_by FK company_tutor, validated_via_link_id sem FK por agora porque o TutorLink chega no passo 4, validated_at, reversal_reason, reversed_by FK company_tutor, reversed_at, created_at, updated_at). validated_by e validated_at sao de quem aprovou ou rejeitou; reversal_reason, reversed_by e reversed_at sao da reversao, para nao se perder quem aprovou.
+     - CHECKs no `hour_registry`: end_time > start_time, break_minutes >= 0 e break_minutes menor do que a duracao.
+     - Indice unico parcial: UNIQUE (internship_id, work_date) WHERE status <> 'REVERSED'.
+   - Entidades com `@TenantId`. As transicoes ficam em metodos do `HourRegistry` e lancam excecao se o estado nao as permitir:
+     - submit: DRAFT ou REJECTED para SUBMITTED; limpa o rejection_reason;
+     - approve(tutor): SUBMITTED para APPROVED, grava validated_by e validated_at;
+     - reject(tutor, motivo): SUBMITTED para REJECTED, com motivo obrigatorio em rejection_reason;
+     - reverse(tutor, motivo): APPROVED para REVERSED, com motivo obrigatorio em reversal_reason, grava reversed_by e reversed_at.
+   - A edicao de data, horas e pausa so e permitida em DRAFT e REJECTED. Apagar so e permitido em DRAFT.
+   - A hora vem do `Clock`.
+   - Validacoes de coerencia (nao sao limites de horas): data dentro do periodo do estagio e nao no futuro; saida depois da entrada no mesmo dia; pausa menor do que a duracao.
+   - Endpoints so para INTERN, sobre um estagio do proprio estagiario (intern_id igual ao sub do JWT). Se o estagio ou o registo nao forem dele, a resposta e 404:
+     - `POST /api/internships/{internshipId}/hour-registries` cria um DRAFT;
+     - `PUT /api/internships/{internshipId}/hour-registries/{id}` edita;
+     - `DELETE /api/internships/{internshipId}/hour-registries/{id}` apaga um DRAFT e devolve 204; noutro estado devolve 409;
+     - `POST /api/internships/{internshipId}/hour-registries/{id}/submit`;
+     - `GET /api/internships/{internshipId}/hour-registries` lista;
+     - `GET /api/internships/{internshipId}/hours-summary` devolve os minutos aprovados e as horas exigidas.
+   - Uma transicao ou edicao nao permitida pelo estado do registo devolve 409.
+   - O total soma so os registos APPROVED.
+   - As transicoes do tutor ficam sem endpoint ate ao passo 4, testadas diretamente na entidade e no servico.
+   - Criterios de aceitacao:
+     - todas as transicoes permitidas funcionam e todas as proibidas lancam excecao, incluindo editar um registo SUBMITTED ou APPROVED;
+     - rejeitar ou reverter sem motivo e recusado;
+     - um registo rejeitado, corrigido, aprovado e depois revertido fica com o rejection_reason vazio e com o reversal_reason, o reversed_by e o validated_by (de quem aprovou) preenchidos;
+     - o total soma so os APPROVED: um registo revertido sai do total, e o registo novo do mesmo dia entra quando for aprovado;
+     - depois de uma reversao, criar um registo novo para o mesmo dia funciona; criar um segundo registo valido para o mesmo dia e recusado;
+     - saida antes da entrada, pausa maior do que a duracao, data fora do estagio e data no futuro sao recusadas com 400;
+     - um sabado e aceite, e um dia com 14 horas tambem;
+     - apagar um DRAFT devolve 204 e o registo desaparece; apagar um registo SUBMITTED, APPROVED, REJECTED ou REVERSED devolve 409;
+     - um estagiario que pede o estagio ou um registo de outro estagiario recebe 404;
+     - isolamento: um estagiario da escola A nao chega a dados da escola B.
 4. **Acesso do tutor por link**: `TutorLink`, hash SHA-256, sessao curta, menor privilegio.
 5. **Outbox e lembretes**: `OutboxMessage`, job `@Scheduled`, tentativas e FAILED, lembretes escola a escola.
 6. **Texto, PDF e S3**: jsoup, template Thymeleaf com OpenHTMLtoPDF, upload antes da linha, limpeza de orfaos. MinIO em local.
 
-Os passos 2.1 a 6 so se detalham quando chegar a vez deles.
+Os passos 4 a 6 so se detalham quando chegar a vez deles.

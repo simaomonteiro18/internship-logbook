@@ -68,6 +68,7 @@ erDiagram
   CompanyTutor ||--o{ TutorLink : recebe
   Internship ||--o{ HourRegistry : tem
   CompanyTutor |o--o{ HourRegistry : valida
+  CompanyTutor |o--o{ HourRegistry : reverte
   TutorLink |o--o{ HourRegistry : "usado em"
   Internship ||--o{ WeeklyActivity : tem
   Internship ||--o| NotebookFinalSection : tem
@@ -121,13 +122,18 @@ erDiagram
   HourRegistry {
     bigint id PK
     bigint internship_id FK
-    date work_date
-    decimal hours
+    date work_date "UK com internship_id, exceto REVERSED"
+    time start_time
+    time end_time
+    int break_minutes
     string status "DRAFT a REVERSED"
-    string reason "rejeicao ou reversao"
-    bigint validated_by FK
+    string rejection_reason "limpo ao submeter de novo"
+    bigint validated_by FK "quem aprovou ou rejeitou"
     bigint validated_via_link_id FK
     timestamp validated_at
+    string reversal_reason
+    bigint reversed_by FK
+    timestamp reversed_at
   }
   WeeklyActivity {
     bigint id PK
@@ -239,6 +245,10 @@ erDiagram
 
 **Decisão:** Cada registo horário passa pelos estados DRAFT, SUBMITTED, APPROVED, REJECTED e REVERSED. Um registo rejeitado é corrigido no próprio registo; um registo aprovado não se edita nem apaga: o tutor da empresa reverte-o com motivo e o estagiário cria um registo novo com as horas certas.
 
+O registo é feito por hora de entrada, hora de saída e minutos de pausa, um por dia e por estágio. Não há limite de horas por dia, e fins de semana e feriados são permitidos. O estagiário pode apagar um rascunho (DRAFT); a partir de SUBMITTED, um registo nunca se apaga. A data, as horas e a pausa só se editam em DRAFT e REJECTED.
+
+O registo guarda quem o aprovou ou rejeitou e quando (validated_by e validated_at) e, à parte, quem o reverteu, quando e porquê (reversed_by, reversed_at e reversal_reason). O motivo da rejeição fica em rejection_reason e é limpo quando o registo corrigido volta a ser submetido.
+
 **Porquê:**
 
 - Antes de ter efeito, corrige-se o próprio registo: um registo rejeitado ainda não contou para nada.
@@ -247,15 +257,29 @@ erDiagram
 
 - As transições ficam em métodos da própria entidade, que lançam exceção se o estado atual não permitir a transição.
 
+- Entrada, saída e pausa, e não um número de horas: é o que o estagiário sabe dizer no fim do dia, é o que o tutor confere com o horário da empresa, e as horas calculam-se sem erros de conta. Um registo por dia evita contar o mesmo dia duas vezes. A unicidade não conta os registos REVERSED, para o estagiário poder criar o registo certo para o dia que foi revertido.
+
+- Sem limite de horas por dia: o limite vem do contrato de cada estágio, e é o tutor, que conhece o horário, quem o verifica ao aprovar. O sistema só recusa o que é incoerente (saída antes da entrada, pausa maior do que o tempo de trabalho, data fora do estágio ou no futuro), não o que é invulgar.
+
+- Fins de semana e feriados são permitidos: há estágios em comércio, restauração e eventos, e o calendário de feriados muda de concelho para concelho.
+
+- Apagar um DRAFT é seguro porque ainda não contou para nada e ninguém o viu. A partir de SUBMITTED, o tutor já o pode ter visto, e um registo que desaparece deixa de ter explicação.
+
+- Quem aprovou e quem reverteu ficam em colunas separadas: uma reversão não apaga o registo de quem tinha aprovado. Os motivos também: o da rejeição só explica o que o estagiário tem de corrigir, e deixa de fazer sentido quando o registo corrigido é submetido; o da reversão faz parte da história do registo aprovado e fica para sempre, junto de quem reverteu e quando.
+
 **Alternativa rejeitada:**
 
-- O estagiário editar e apagar os próprios registos. Com edição livre, um registo já aprovado podia mudar depois da validação, sem ninguém saber o que foi validado.
+- O estagiário editar e apagar os próprios registos em qualquer estado. Com edição livre, um registo já aprovado podia mudar depois da validação, sem ninguém saber o que foi validado.
 
 **Custo:**
 
 - Corrigir um registo já aprovado passa a ter três passos e duas pessoas: o tutor da empresa reverte-o, o estagiário cria um registo novo e o tutor aprova-o. Com edição livre bastava o estagiário.
 
 - Todas as queries que somam horas têm de filtrar só os registos APPROVED. Uma query que se esqueça do filtro conta horas REVERSED e dá ao estagiário horas a mais.
+
+- Turnos que passam a meia-noite não são suportados: a saída tem de ser depois da entrada no mesmo dia. Um turno das 22h às 2h tem de ser registado como dois registos, em dois dias.
+
+- O limite de horas depende da atenção do tutor. Um dia de 14 horas é aceite pelo sistema; se o contrato não o permitir, só o tutor o pode recusar.
 
 ## 4. Acesso do tutor da empresa
 
