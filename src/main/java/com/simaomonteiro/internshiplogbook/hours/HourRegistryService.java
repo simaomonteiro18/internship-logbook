@@ -1,0 +1,160 @@
+package com.simaomonteiro.internshiplogbook.hours;
+
+import com.simaomonteiro.internshiplogbook.company.CompanyTutor;
+import com.simaomonteiro.internshiplogbook.company.CompanyTutorRepository;
+import com.simaomonteiro.internshiplogbook.internship.Internship;
+import com.simaomonteiro.internshiplogbook.internship.InternshipRepository;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+// sem filtro por escola aqui: o @TenantId restringe todas as consultas a escola da sessao
+@Service
+public class HourRegistryService {
+
+    static final String UNIQUE_WORK_DATE = "uk_hour_registry_internship_work_date";
+
+    private final HourRegistryRepository registries;
+    private final InternshipRepository internships;
+    private final CompanyTutorRepository tutors;
+    private final Clock clock;
+
+    HourRegistryService(HourRegistryRepository registries, InternshipRepository internships,
+                        CompanyTutorRepository tutors, Clock clock) {
+        this.registries = registries;
+        this.internships = internships;
+        this.tutors = tutors;
+        this.clock = clock;
+    }
+
+    // estagiario
+
+    @Transactional
+    public HourRegistry create(long internId, long internshipId, HourEntry entry) {
+        Internship internship = internshipOf(internId, internshipId);
+        validateDate(internship, entry.workDate());
+        return saveChecked(new HourRegistry(internship.getId(), entry, clock.instant()));
+    }
+
+    @Transactional
+    public HourRegistry edit(long internId, long internshipId, long id, HourEntry entry) {
+        Internship internship = internshipOf(internId, internshipId);
+        HourRegistry registry = registryOf(internship, id);
+        validateDate(internship, entry.workDate());
+        registry.edit(entry, clock.instant());
+        return saveChecked(registry);
+    }
+
+    @Transactional
+    public void delete(long internId, long internshipId, long id) {
+        HourRegistry registry = registryOf(internshipOf(internId, internshipId), id);
+        registry.ensureDeletable();
+        registries.delete(registry);
+    }
+
+    @Transactional
+    public HourRegistry submit(long internId, long internshipId, long id) {
+        HourRegistry registry = registryOf(internshipOf(internId, internshipId), id);
+        registry.submit(clock.instant());
+        return registry;
+    }
+
+    @Transactional(readOnly = true)
+    public List<HourRegistry> list(long internId, long internshipId) {
+        Internship internship = internshipOf(internId, internshipId);
+        return registries.findByInternshipIdOrderByWorkDateAscIdAsc(internship.getId());
+    }
+
+    // so os APPROVED contam: um registo REVERSED ou ainda por validar nunca entra no total (decisao 3)
+    @Transactional(readOnly = true)
+    public HoursSummary summary(long internId, long internshipId) {
+        Internship internship = internshipOf(internId, internshipId);
+        long approvedMinutes = registries.findByInternshipIdAndStatus(internship.getId(), HourRegistryStatus.APPROVED)
+                .stream()
+                .mapToLong(HourRegistry::workedMinutes)
+                .sum();
+        return new HoursSummary(approvedMinutes, internship.getRequiredHours());
+    }
+
+    // tutor: sem endpoint ate ao passo 4
+
+    @Transactional
+    public HourRegistry approve(long tutorId, long id) {
+        HourRegistry registry = registryOfTutor(tutorId, id);
+        registry.approve(tutor(tutorId), clock.instant());
+        return registry;
+    }
+
+    @Transactional
+    public HourRegistry reject(long tutorId, long id, String reason) {
+        HourRegistry registry = registryOfTutor(tutorId, id);
+        registry.reject(tutor(tutorId), reason, clock.instant());
+        return registry;
+    }
+
+    @Transactional
+    public HourRegistry reverse(long tutorId, long id, String reason) {
+        HourRegistry registry = registryOfTutor(tutorId, id);
+        registry.reverse(tutor(tutorId), reason, clock.instant());
+        return registry;
+    }
+
+    private Internship internshipOf(long internId, long internshipId) {
+        return internships.findByIdAndInternId(internshipId, internId)
+                .orElseThrow(HourRegistryNotFoundException::new);
+    }
+
+    private HourRegistry registryOf(Internship internship, long id) {
+        return registries.findByIdAndInternshipId(id, internship.getId())
+                .orElseThrow(HourRegistryNotFoundException::new);
+    }
+
+    private HourRegistry registryOfTutor(long tutorId, long id) {
+        HourRegistry registry = registries.findById(id).orElseThrow(HourRegistryNotFoundException::new);
+        internships.findById(registry.getInternshipId())
+                .filter(internship -> internship.getTutorId() == tutorId)
+                .orElseThrow(HourRegistryNotFoundException::new);
+        return registry;
+    }
+
+    private CompanyTutor tutor(long tutorId) {
+        return tutors.findById(tutorId).orElseThrow(HourRegistryNotFoundException::new);
+    }
+
+    private void validateDate(Internship internship, LocalDate workDate) {
+        if (!internship.covers(workDate)) {
+            throw new InvalidHourRegistryException("A data tem de estar dentro do período do estágio, de "
+                    + internship.getStartDate() + " a " + internship.getEndDate() + ".");
+        }
+        if (workDate.isAfter(LocalDate.now(clock))) {
+            throw new InvalidHourRegistryException("A data não pode ser no futuro.");
+        }
+    }
+
+    // o indice unico e a unica garantia contra dois pedidos simultaneos para o mesmo dia, por isso e ele que decide
+    private HourRegistry saveChecked(HourRegistry registry) {
+        try {
+            return registries.saveAndFlush(registry);
+        } catch (DataIntegrityViolationException e) {
+            if (violates(e, UNIQUE_WORK_DATE)) {
+                throw new DuplicateWorkDateException();
+            }
+            throw e;
+        }
+    }
+
+    private static boolean violates(Throwable exception, String constraint) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation
+                    && constraint.equals(violation.getConstraintName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

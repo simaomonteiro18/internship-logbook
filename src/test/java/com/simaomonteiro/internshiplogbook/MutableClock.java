@@ -4,7 +4,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 
 // relogio dos testes: comeca numa hora fixa e so anda quando o teste o manda andar
 public class MutableClock extends Clock {
@@ -30,7 +29,7 @@ public class MutableClock extends Clock {
 
     @Override
     public ZoneId getZone() {
-        return ZoneOffset.UTC;
+        return ClockConfig.ZONE;
     }
 
     @Override

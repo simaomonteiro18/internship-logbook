@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Map;
 import java.util.function.Supplier;
 import javax.crypto.SecretKey;
@@ -76,7 +77,8 @@ public abstract class IntegrationTest {
 
     @BeforeEach
     void cleanDatabase() {
-        jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor, refresh_token RESTART IDENTITY CASCADE");
+        jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor, refresh_token, company, company_tutor, internship, "
+                + "hour_registry RESTART IDENTITY CASCADE");
     }
 
     @AfterEach
@@ -136,6 +138,27 @@ public abstract class IntegrationTest {
         return jdbcTemplate.queryForObject(
                 "INSERT INTO school_supervisor (tenant_id, name, email, password_hash) VALUES (?, ?, ?, ?) RETURNING id",
                 Long.class, tenantId, name, email, passwordEncoder.encode(password));
+    }
+
+    protected long insertCompany(long tenantId, String name) {
+        return jdbcTemplate.queryForObject(
+                "INSERT INTO company (tenant_id, name) VALUES (?, ?) RETURNING id", Long.class, tenantId, name);
+    }
+
+    protected long insertTutor(long tenantId, long companyId, String name, String email) {
+        return jdbcTemplate.queryForObject(
+                "INSERT INTO company_tutor (tenant_id, company_id, name, email) VALUES (?, ?, ?, ?) RETURNING id",
+                Long.class, tenantId, companyId, name, email);
+    }
+
+    protected long insertInternship(long tenantId, long internId, long supervisorId, long tutorId, long companyId,
+                                    LocalDate startDate, LocalDate endDate, int requiredHours) {
+        return jdbcTemplate.queryForObject("""
+                        INSERT INTO internship
+                            (tenant_id, intern_id, supervisor_id, tutor_id, company_id, start_date, end_date, required_hours)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                        """,
+                Long.class, tenantId, internId, supervisorId, tutorId, companyId, startDate, endDate, requiredHours);
     }
 
     // poe na thread do teste a mesma autenticacao que o filtro do resource server poe num pedido com JWT
