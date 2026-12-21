@@ -3,7 +3,11 @@ package com.simaomonteiro.internshiplogbook;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.simaomonteiro.internshiplogbook.hours.HourEntry;
+import com.simaomonteiro.internshiplogbook.hours.HourRegistry;
+import com.simaomonteiro.internshiplogbook.hours.HourRegistryRepository;
 import com.simaomonteiro.internshiplogbook.hours.HourRegistryService;
+import com.simaomonteiro.internshiplogbook.hours.HourRegistryStatus;
+import com.simaomonteiro.internshiplogbook.internship.InternshipRepository;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -36,10 +40,17 @@ class HourRegistryApiIT extends IntegrationTest {
     @Autowired
     HourRegistryService service;
 
+    @Autowired
+    HourRegistryRepository registries;
+
+    @Autowired
+    InternshipRepository internships;
+
     long schoolA;
     long schoolB;
-    long anaId;
     long ruiId;
+    long brunoId;
+    long tutorB;
     long tutorA;
     long anaInternship;
     long ruiInternship;
@@ -51,7 +62,7 @@ class HourRegistryApiIT extends IntegrationTest {
         schoolA = insertSchool("Escola A");
         schoolB = insertSchool("Escola B");
 
-        anaId = insertIntern(schoolA, "Ana Silva", "ana@escola-a.pt", "palavra-passe-da-ana");
+        long anaId = insertIntern(schoolA, "Ana Silva", "ana@escola-a.pt", "palavra-passe-da-ana");
         ruiId = insertIntern(schoolA, "Rui Lopes", "rui@escola-a.pt", "palavra-passe-do-rui");
         long carla = insertSupervisor(schoolA, "Carla Sousa", "carla@escola-a.pt", "palavra-passe-da-carla");
         long companyA = insertCompany(schoolA, "Oficina Lda");
@@ -61,10 +72,10 @@ class HourRegistryApiIT extends IntegrationTest {
         ruiInternship = insertInternship(schoolA, ruiId, carla, tutorA, companyA,
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 300);
 
-        long brunoId = insertIntern(schoolB, "Bruno Costa", "bruno@escola-b.pt", "palavra-passe-do-bruno");
+        brunoId = insertIntern(schoolB, "Bruno Costa", "bruno@escola-b.pt", "palavra-passe-do-bruno");
         long diogo = insertSupervisor(schoolB, "Diogo Reis", "diogo@escola-b.pt", "palavra-passe-do-diogo");
         long companyB = insertCompany(schoolB, "Loja SA");
-        long tutorB = insertTutor(schoolB, companyB, "Marta Pinto", "marta@loja.pt");
+        tutorB = insertTutor(schoolB, companyB, "Marta Pinto", "marta@loja.pt");
         internshipInB = insertInternship(schoolB, brunoId, diogo, tutorB, companyB,
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 400);
 
@@ -267,26 +278,33 @@ class HourRegistryApiIT extends IntegrationTest {
         assertThat(status).isEqualTo(HttpStatus.FORBIDDEN);
     }
 
-    // teste de fuga: linhas da escola B que apontam para a Ana so podiam aparecer se o filtro do @TenantId falhasse
+    // teste de fuga com dados validos de cada escola: pela API a Ana nao chega ao estagio nem aos registos do Bruno,
+    // e pelos repositorios, com a escola A na sessao, as linhas da escola B nem existem
     @Test
     void internOfSchoolADoesNotReachDataOfSchoolB() {
-        long carlaOfB = jdbcTemplate.queryForObject("SELECT supervisor_id FROM internship WHERE id = ?", Long.class, internshipInB);
-        long tutorOfB = jdbcTemplate.queryForObject("SELECT tutor_id FROM internship WHERE id = ?", Long.class, internshipInB);
-        long companyOfB = jdbcTemplate.queryForObject("SELECT company_id FROM internship WHERE id = ?", Long.class, internshipInB);
-        long forgedInB = insertInternship(schoolB, anaId, carlaOfB, tutorOfB, companyOfB,
-                LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 400);
-        jdbcTemplate.update("""
-                INSERT INTO hour_registry
-                    (tenant_id, internship_id, work_date, start_time, end_time, break_minutes, status, created_at, updated_at)
-                VALUES (?, ?, DATE '2026-09-11', TIME '09:00', TIME '17:00', 0, 'APPROVED', now(), now())
-                """, schoolB, anaInternship);
+        long brunoRegistry = asTenant(schoolB, () -> service.create(brunoId, internshipInB,
+                new HourEntry(LocalDate.parse(TODAY), LocalTime.of(9, 0), LocalTime.of(17, 0), 0))).getId();
+        asTenant(schoolB, () -> service.submit(brunoId, internshipInB, brunoRegistry));
+        asTenant(schoolB, () -> service.approve(tutorB, brunoRegistry));
 
         assertThat(get("/api/internships/{i}/hour-registries", internshipInB).toBodilessEntity().getStatusCode())
                 .isEqualTo(HttpStatus.NOT_FOUND);
-        assertThat(get("/api/internships/{i}/hour-registries", forgedInB).toBodilessEntity().getStatusCode())
+        assertThat(get("/api/internships/{i}/hours-summary", internshipInB).toBodilessEntity().getStatusCode())
                 .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(create(internshipInB, body(SATURDAY, "09:00", "17:00", 0), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(edit(brunoRegistry, body(TODAY, "09:00", "12:00", 0), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(delete(brunoRegistry)).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(get("/api/internships/{i}/hour-registries", anaInternship).toEntity(Registry[].class).getBody()).isEmpty();
         assertThat(get("/api/internships/{i}/hours-summary", anaInternship).body(Summary.class).approvedMinutes()).isZero();
+
+        assertThat(asTenant(schoolA, () -> internships.findById(internshipInB))).isEmpty();
+        assertThat(asTenant(schoolA, () -> registries.findById(brunoRegistry))).isEmpty();
+        assertThat(asTenant(schoolA, () -> registries.findByInternshipIdAndStatus(internshipInB, HourRegistryStatus.APPROVED)))
+                .isEmpty();
+        assertThat(asTenant(schoolB, () -> registries.findByInternshipIdAndStatus(internshipInB, HourRegistryStatus.APPROVED)))
+                .extracting(HourRegistry::getId).containsExactly(brunoRegistry);
     }
 
     private static Map<String, Object> body(String date, String start, String end, int breakMinutes) {
