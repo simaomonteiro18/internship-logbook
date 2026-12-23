@@ -502,7 +502,7 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 ## 10. Texto escrito pelo estagiário
 
-**Decisão:** Todas as semanas o estagiário escreve a descrição das atividades e a reflexão da semana; no fim do estágio escreve a caracterização da empresa e a autoavaliação. Tudo num editor com negrito, itálico e listas. Antes de ser gravado, o HTML passa por um sanitizador com lista branca (Safelist do jsoup), que só deixa \<b\>, \<i\>, \<ul\>, \<li\> e \<p\>, sem atributos. Tudo o resto é removido.
+**Decisão:** Todas as semanas o estagiário escreve a descrição das atividades e a reflexão da semana; no fim do estágio escreve a caracterização da empresa e a autoavaliação. Tudo num editor com negrito, itálico e listas. Antes de ser gravado, o HTML passa por um sanitizador com lista branca (Safelist do jsoup), que só deixa \<b\>, \<strong\>, \<i\>, \<em\>, \<ul\>, \<li\>, \<p\> e \<br\>, sem atributos. Tudo o resto é removido.
 
 - Limites por campo: 5000 caracteres na descrição semanal, 3000 na reflexão semanal e 8000 na caracterização da empresa e na autoavaliação. Contam-se sobre o HTML recebido, antes de sanitizar.
 
@@ -510,7 +510,7 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - Por agora, só o estagiário lê o seu texto. O professor acompanhante vê-o no caderno entregue.
 
-**Porquê:** A formatação é importante num documento como este, que é avaliado pela escola: as tarefas de uma semana leem-se melhor numa lista do que num bloco de texto. Sanitiza-se ao gravar, e não só ao gerar o PDF, porque a API pode ser chamada sem passar pelo editor e porque o texto guardado também é mostrado no browser do professor, não só no PDF.
+**Porquê:** A formatação é importante num documento como este, que é avaliado pela escola: as tarefas de uma semana leem-se melhor numa lista do que num bloco de texto. Sanitiza-se ao gravar, e não só ao gerar o PDF, porque a API pode ser chamada sem passar pelo editor e porque o texto guardado volta a ser mostrado no browser, no editor do estagiário, e não só no PDF.
 
 **Alternativas rejeitadas:**
 

@@ -227,7 +227,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - `weekly_activity` (id, tenant_id, internship_id, week_start DATE com CHECK de ser segunda-feira, description_html, reflection_html, created_at, updated_at), com UNIQUE (internship_id, week_start) e FK composta (tenant_id, internship_id);
      - `notebook_final_section` (id, tenant_id, internship_id UNIQUE, company_description_html, self_assessment_html, created_at, updated_at), com FK composta (tenant_id, internship_id).
    - Entidades com `@TenantId`.
-   - `HtmlSanitizer`: um unico componente, com o Safelist do jsoup a deixar passar so `<b>`, `<i>`, `<ul>`, `<li>` e `<p>`, sem atributos. E usado pelos dois servicos que gravam texto, e o texto e sempre sanitizado antes de ser gravado.
+   - `HtmlSanitizer`: um unico componente, com o Safelist do jsoup a deixar passar so `<b>`, `<strong>`, `<i>`, `<em>`, `<ul>`, `<li>`, `<p>` e `<br>`, sem atributos. E usado pelos dois servicos que gravam texto, e o texto e sempre sanitizado antes de ser gravado.
    - Limites validados com `@Size` nos DTOs, antes de sanitizar: descricao 5000, reflexao 3000, caracterizacao da empresa 8000, autoavaliacao 8000.
    - Endpoints so para INTERN, sobre um estagio do proprio estagiario; se nao for dele, 404:
      - `PUT /api/internships/{id}/weekly-activities/{weekStart}` grava ou atualiza a semana (descricao e reflexao);
@@ -237,12 +237,14 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
    - Validacoes da semana, com 400 se falharem: weekStart tem de ser uma segunda-feira, a semana tem de ter pelo menos um dia dentro do periodo do estagio, e nao pode comecar no futuro (`Clock`, hora de Lisboa).
    - Neste passo o texto pode ser sempre editado. O bloqueio depois da entrega chega no 6.2.
    - Criterios de aceitacao:
-     - o sanitizador mantem `<b>`, `<i>`, `<ul>`, `<li>` e `<p>`; remove `<script>`, `<img>`, `<a>`, `<style>` e todos os atributos; e limpa um bloco colado do Word com `<span style>`, `<font>` e classes, mantendo o texto;
+     - o sanitizador mantem `<b>`, `<strong>`, `<i>`, `<em>`, `<ul>`, `<li>`, `<p>` e `<br>`; remove `<script>`, `<img>`, `<a>`, `<style>` e todos os atributos; e limpa um bloco colado do Word com `<span style>`, `<font>` e classes, mantendo o texto;
+     - "linha um<br>linha dois" mantem o `<br>` e nao cola as linhas; `<strong style="...">` perde o atributo e mantem a tag;
      - nenhuma linha gravada contem "<img", "<script" ou "style=", mesmo quando o pedido as traz;
      - um texto acima do limite da 400, em cada um dos quatro campos;
      - dois PUT iguais para a mesma semana deixam uma so linha, com o conteudo do ultimo;
      - uma semana que nao comeca a segunda, uma semana fora do estagio e uma semana futura dao 400;
-     - um estagiario que acede ao estagio de outro recebe 404, e o isolamento entre escolas mantem-se.
+     - um estagiario que acede ao estagio de outro recebe 404, e o isolamento entre escolas mantem-se;
+     - os quatro endpoints respondem 403 a tokens de SUPERVISOR e de TUTOR, incluindo um tutor com o mesmo id do estagiario dono do estagio, na mesma escola: nao le nem grava o texto, e a tabela fica igual.
 
    6.1. **Pre-visualizacao do PDF**: template Thymeleaf com OpenHTMLtoPDF, gerado na hora, sem guardar nada.
 
