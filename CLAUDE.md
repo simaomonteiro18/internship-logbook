@@ -197,16 +197,19 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
 
    5.1. **Lembretes e limpeza** (decisoes 1, 5 e 11 do design doc)
    - Sem dependencias novas.
+   - Migracao `V7`: tabela `job_run` (job, period_start DATE, tenant_id FK para school, completed_at) com UNIQUE (job, period_start, tenant_id).
    - Job dos lembretes (`@Scheduled` as sextas as 16h, hora de Lisboa; cron configuravel, desligado nos testes, que chamam o job diretamente):
-     - so corre se obtiver `pg_try_advisory_lock` com uma chave fixa; se nao obtiver, termina sem fazer nada e regista-o no log;
+     - so corre se obtiver `pg_try_advisory_lock` com uma chave fixa; se nao obtiver, termina sem fazer nada e regista-o no log. O lock impede execucoes em simultaneo; o `job_run` impede execucoes seguidas;
      - percorre as escolas, uma a uma, com o `TenantScope`, uma transacao e um try/catch por escola, para uma escola com erro nao parar as outras;
+     - cada escola so recebe lembretes uma vez por semana: period_start e a data da sexta-feira da semana, em Lisboa. Dentro da transacao da escola, o primeiro passo e `INSERT INTO job_run ... ON CONFLICT DO NOTHING`; se nao inserir nenhuma linha, a escola ja foi tratada nessa semana e o job passa a seguinte. A marca e as linhas do outbox ficam na mesma transacao: se a escola falhar, o rollback desfaz as duas, e uma nova execucao volta a tentar essa escola;
      - em cada escola, grava uma linha TUTOR_LINK no outbox para cada tutor com pelo menos um registo SUBMITTED, exceto se esse tutor ja tiver uma TUTOR_LINK PENDING;
      - no fim, regista no log quantos lembretes gravou em cada escola.
    - Job da limpeza (`@Scheduled` todos os dias as 3h, hora de Lisboa; cron configuravel, desligado nos testes), com outra chave de `pg_try_advisory_lock`:
      - apaga os refresh tokens expirados ha mais de um dia;
      - apaga as linhas do outbox SENT enviadas ha mais de 30 dias; as FAILED ficam;
      - nunca apaga links do tutor, porque os registos validados apontam para eles (validated_via_link_id);
-     - corre com JdbcTemplate, numa classe do pacote `crosstenant` (a quinta consulta que atravessa escolas), e regista no log quantas linhas apagou de cada tabela.
+     - corre com JdbcTemplate, numa classe do pacote `crosstenant` (a quinta consulta que atravessa escolas), e regista no log quantas linhas apagou de cada tabela;
+     - nao usa o `job_run`: apagar linhas expiradas e idempotente.
    - A hora vem do `Clock`.
    - Criterios de aceitacao:
      - o lembrete grava uma linha TUTOR_LINK para um tutor com registos SUBMITTED, e nenhuma para um tutor sem registos SUBMITTED;
@@ -214,6 +217,9 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - com o advisory lock ja ocupado por outra ligacao, o job termina sem gravar nada;
      - uma escola com erro nao impede os lembretes das outras;
      - cada linha gravada fica com o tenant_id da escola do tutor;
+     - duas execucoes seguidas na mesma semana so gravam lembretes uma vez;
+     - uma escola que falhou numa execucao e tratada na execucao seguinte, e as escolas ja tratadas nao;
+     - na semana seguinte os lembretes voltam a ser gravados;
      - a limpeza apaga os refresh tokens expirados ha mais de um dia e mantem os outros; apaga as linhas SENT com mais de 30 dias e mantem as mais recentes e todas as FAILED; nao toca nos links do tutor.
 6. **Texto, PDF e S3**: jsoup, template Thymeleaf com OpenHTMLtoPDF, upload antes da linha, limpeza de orfaos. MinIO em local.
 
