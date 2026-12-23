@@ -289,13 +289,15 @@ O registo guarda quem o aprovou ou rejeitou e quando (validated_by e validated_a
 
 **Decisão:** Link por email com um token aleatório, trocado por uma sessão curta. Na base de dados guarda-se o hash SHA-256 do token, nunca o token em si.
 
+O link vale 7 dias. Ao abrir, é trocado (POST /api/auth/tutor/session) por um access token JWT de 30 minutos, com role TUTOR, sub (o id do tutor), tenant_id (da linha do TutorLink) e link_id, sem refresh token. Em cada pedido do tutor confirma-se na base de dados que o link do JWT não foi revogado. Aprovar, rejeitar e reverter são um registo de cada vez. Emitir um link novo revoga os links anteriores desse tutor. A entrega do link é uma interface (TutorLinkDelivery); a implementação por email chega com o outbox (decisão 5).
+
 **Porquê:** O tutor acompanha o estagiário durante pouco tempo e muda todos os anos, por isso não justifica criar uma conta. Pedir-lhe para se registar e lembrar-se de uma palavra-passe faz com que acabe por não validar as horas. O acesso por link é limitado de cinco formas:
 
-- **Menor privilégio:** o link só dá acesso aos estágios de que esse tutor é responsável, e só deixa aprovar ou rejeitar registos SUBMITTED. Não edita horas nem vê outros estagiários.
+- **Menor privilégio:** o link só dá acesso aos estágios de que esse tutor é responsável, e só deixa aprovar ou rejeitar registos SUBMITTED e reverter registos APPROVED. Não edita horas nem vê outros estagiários.
 
-- **Tempo:** o link vale alguns dias, até ao lembrete seguinte. Ao abrir, é trocado por uma sessão de cerca de 30 minutos.
+- **Tempo:** o link vale 7 dias, até ao lembrete seguinte. Ao abrir, é trocado por uma sessão de 30 minutos.
 
-- **Revogável:** o token está guardado numa tabela (TutorLink), por isso pode ser anulado a qualquer momento.
+- **Revogável:** o token está guardado numa tabela (TutorLink), por isso pode ser anulado a qualquer momento. Como cada pedido confirma que o link não foi revogado, a revogação corta também a sessão já aberta, sem esperar pelos 30 minutos.
 
 - **Registo:** cada validação guarda o link usado (validated_via_link_id). Se um link for revogado por abuso, sabe-se que validações vieram dele.
 
@@ -314,6 +316,12 @@ O registo guarda quem o aprovou ou rejeitou e quando (validated_by e validated_a
 - Quem tiver acesso à caixa de email de um tutor pode clicar nos links e aprovar ou rejeitar registos dos estagiários desse tutor (e só desses, por causa do menor privilégio).
 
 - Quando o link expira, o tutor tem de pedir um novo. O link novo é enviado para o email do tutor guardado no sistema, nunca para quem tem a página aberta.
+
+- Muitos cliques para o tutor: sem ação em lote, aprovar uma semana de registos são cinco aprovações separadas.
+
+- Uma consulta à base de dados por cada pedido do tutor, para confirmar que o link não foi revogado. Com a carga prevista é aceitável, e só os pedidos do tutor a pagam.
+
+- A pesquisa do token do link é a terceira consulta que atravessa escolas (depois das do login e do refresh token, decisão 11): o pedido chega sem JWT, por isso ainda não há tenant. Fica fora do filtro do Hibernate e tem de ser revista à mão. As três consultas ficam juntas num único pacote, para serem fáceis de encontrar e de rever.
 
 ## 5. Envio de emails (padrão outbox)
 
@@ -557,7 +565,7 @@ O login devolve também um refresh token, num cookie HttpOnly, Secure, SameSite=
 
 - Os repositórios do Spring Data são criados no primeiro uso (bootstrap-mode lazy), e não no arranque. Ao criar um repositório, o Spring Data abre uma sessão para procurar as consultas de cada método; o @TenantId falha fechado, e no arranque ainda não há escola na sessão, por isso a aplicação não arrancava. O custo é que um erro numa consulta (um nome de método errado, por exemplo) só aparece quando o repositório é usado pela primeira vez, e não no arranque. São os testes de integração, que usam todos os métodos dos repositórios, que o apanham no CI.
 
-- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login e do refresh token são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
+- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login, do refresh token e do link do tutor (decisão 4) são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
 
 - Todas as formas de gravar ou procurar um email têm de passar pela normalização. Uma gravação que a esqueça é recusada pelo CHECK; uma pesquisa que a esqueça não encontra o email, e não há erro que avise.
 

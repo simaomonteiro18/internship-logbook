@@ -1,15 +1,13 @@
 package com.simaomonteiro.internshiplogbook.auth;
 
-import com.simaomonteiro.internshiplogbook.auth.RefreshTokenStore.StoredRefreshToken;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
+import static com.simaomonteiro.internshiplogbook.auth.OpaqueTokens.newToken;
+import static com.simaomonteiro.internshiplogbook.auth.OpaqueTokens.sha256Hex;
+
+import com.simaomonteiro.internshiplogbook.crosstenant.RefreshTokenStore;
+import com.simaomonteiro.internshiplogbook.crosstenant.RefreshTokenStore.StoredRefreshToken;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -23,7 +21,6 @@ class RefreshTokenService {
 
     static final Duration IDLE_TTL = Duration.ofDays(7);
     static final Duration SESSION_TTL = Duration.ofDays(30);
-    private static final int TOKEN_BYTES = 32;
 
     private static final Logger log = LoggerFactory.getLogger(RefreshTokenService.class);
 
@@ -31,7 +28,6 @@ class RefreshTokenService {
     private final AccessTokenIssuer accessTokenIssuer;
     private final Clock clock;
     private final TransactionTemplate transaction;
-    private final SecureRandom random = new SecureRandom();
 
     RefreshTokenService(RefreshTokenStore store, AccessTokenIssuer accessTokenIssuer, Clock clock, DataSource dataSource) {
         this.store = store;
@@ -85,20 +81,5 @@ class RefreshTokenService {
         String token = newToken();
         store.insert(sha256Hex(token), tenantId, userId, role, sessionStartedAt, expiresAt, now);
         return new IssuedRefreshToken(token, Duration.between(now, expiresAt));
-    }
-
-    private String newToken() {
-        byte[] bytes = new byte[TOKEN_BYTES];
-        random.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    private static String sha256Hex(String token) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

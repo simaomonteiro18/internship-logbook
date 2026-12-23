@@ -1,6 +1,8 @@
 package com.simaomonteiro.internshiplogbook.security;
 
+import com.simaomonteiro.internshiplogbook.auth.RevokedTutorLinkFilter;
 import com.simaomonteiro.internshiplogbook.auth.Role;
+import com.simaomonteiro.internshiplogbook.auth.TutorLinkService;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -23,6 +25,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -32,7 +35,7 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 class SecurityConfig {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, TutorLinkService tutorLinkService) throws Exception {
         http
                 // o access token vai no cabecalho Authorization; o unico cookie e o do refresh token, SameSite=Strict,
                 // que o browser nao envia em pedidos vindos de outro site, por isso nao ha CSRF a proteger
@@ -44,10 +47,12 @@ class SecurityConfig {
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/interns").hasRole(Role.SUPERVISOR.name())
                         .requestMatchers("/api/internships/**").hasRole(Role.INTERN.name())
+                        .requestMatchers("/api/tutor/**").hasRole(Role.TUTOR.name())
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .bearerTokenResolver(bearerTokenResolver())
-                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())))
+                .addFilterAfter(new RevokedTutorLinkFilter(tutorLinkService), BearerTokenAuthenticationFilter.class);
         return http.build();
     }
 

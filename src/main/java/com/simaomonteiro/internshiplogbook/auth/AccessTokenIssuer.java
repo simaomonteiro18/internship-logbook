@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 class AccessTokenIssuer {
 
     static final Duration ACCESS_TOKEN_TTL = Duration.ofMinutes(15);
+    static final Duration TUTOR_SESSION_TTL = Duration.ofMinutes(30);
 
     private final JwtEncoder jwtEncoder;
     private final Clock clock;
@@ -25,16 +26,30 @@ class AccessTokenIssuer {
     }
 
     LoginResponse issue(Role role, long userId, long tenantId) {
+        return encode(claims(role, userId, tenantId, ACCESS_TOKEN_TTL).build(), ACCESS_TOKEN_TTL);
+    }
+
+    // o link_id deixa cada pedido do tutor confirmar que o link nao foi revogado entretanto
+    LoginResponse issueTutor(long tutorId, long tenantId, long linkId) {
+        JwtClaimsSet claims = claims(Role.TUTOR, tutorId, tenantId, TUTOR_SESSION_TTL)
+                .claim(TokenClaims.LINK_ID, linkId)
+                .build();
+        return encode(claims, TUTOR_SESSION_TTL);
+    }
+
+    private JwtClaimsSet.Builder claims(Role role, long userId, long tenantId, Duration ttl) {
         Instant now = clock.instant();
-        JwtClaimsSet claims = JwtClaimsSet.builder()
+        return JwtClaimsSet.builder()
                 .subject(String.valueOf(userId))
                 .issuedAt(now)
-                .expiresAt(now.plus(ACCESS_TOKEN_TTL))
+                .expiresAt(now.plus(ttl))
                 .claim(TokenClaims.ROLE, role.name())
-                .claim(TokenClaims.TENANT_ID, tenantId)
-                .build();
+                .claim(TokenClaims.TENANT_ID, tenantId);
+    }
+
+    private LoginResponse encode(JwtClaimsSet claims, Duration ttl) {
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         String token = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
-        return new LoginResponse(token, ACCESS_TOKEN_TTL.toSeconds());
+        return new LoginResponse(token, ttl.toSeconds());
     }
 }

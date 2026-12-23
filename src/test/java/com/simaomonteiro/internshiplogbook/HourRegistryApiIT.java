@@ -52,6 +52,8 @@ class HourRegistryApiIT extends IntegrationTest {
     long brunoId;
     long tutorB;
     long tutorA;
+    long linkA;
+    long linkB;
     long anaInternship;
     long ruiInternship;
     long internshipInB;
@@ -67,6 +69,7 @@ class HourRegistryApiIT extends IntegrationTest {
         long carla = insertSupervisor(schoolA, "Carla Sousa", "carla@escola-a.pt", "palavra-passe-da-carla");
         long companyA = insertCompany(schoolA, "Oficina Lda");
         tutorA = insertTutor(schoolA, companyA, "Rita Gomes", "rita@oficina.pt");
+        linkA = insertTutorLink(schoolA, tutorA);
         anaInternship = insertInternship(schoolA, anaId, carla, tutorA, companyA,
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 300);
         ruiInternship = insertInternship(schoolA, ruiId, carla, tutorA, companyA,
@@ -76,6 +79,7 @@ class HourRegistryApiIT extends IntegrationTest {
         long diogo = insertSupervisor(schoolB, "Diogo Reis", "diogo@escola-b.pt", "palavra-passe-do-diogo");
         long companyB = insertCompany(schoolB, "Loja SA");
         tutorB = insertTutor(schoolB, companyB, "Marta Pinto", "marta@loja.pt");
+        linkB = insertTutorLink(schoolB, tutorB);
         internshipInB = insertInternship(schoolB, brunoId, diogo, tutorB, companyB,
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 400);
 
@@ -149,7 +153,7 @@ class HourRegistryApiIT extends IntegrationTest {
         submit(id);
         assertThat(edit(id, body(TODAY, "08:00", "13:00", 0), String.class).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 
-        asTenant(schoolA, () -> service.reject(tutorA, id, "Saída às 13:00."));
+        asTenant(schoolA, () -> service.reject(tutorA, linkA, id, "Saída às 13:00."));
         ResponseEntity<Registry> corrected = edit(id, body(TODAY, "08:00", "13:00", 0), Registry.class);
         assertThat(corrected.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(corrected.getBody().rejectionReason()).isEqualTo("Saída às 13:00.");
@@ -158,7 +162,7 @@ class HourRegistryApiIT extends IntegrationTest {
         assertThat(resubmitted.status()).isEqualTo("SUBMITTED");
         assertThat(resubmitted.rejectionReason()).isNull();
 
-        asTenant(schoolA, () -> service.approve(tutorA, id));
+        asTenant(schoolA, () -> service.approve(tutorA, linkA, id));
         ResponseEntity<ProblemDetail> editApproved = edit(id, body(TODAY, "08:00", "18:00", 0), ProblemDetail.class);
         assertThat(editApproved.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(editApproved.getBody().getDetail()).isEqualTo("Não é possível editar um registo no estado APPROVED.");
@@ -189,15 +193,15 @@ class HourRegistryApiIT extends IntegrationTest {
 
         long approved = createId("2026-09-08");
         submit(approved);
-        asTenant(schoolA, () -> service.approve(tutorA, approved));
+        asTenant(schoolA, () -> service.approve(tutorA, linkA, approved));
 
         long rejected = createId("2026-09-09");
         submit(rejected);
-        asTenant(schoolA, () -> service.reject(tutorA, rejected, "Não esteve cá."));
+        asTenant(schoolA, () -> service.reject(tutorA, linkA, rejected, "Não esteve cá."));
 
         long reversed = createId("2026-09-10");
         submit(reversed);
-        asTenant(schoolA, () -> service.approve(tutorA, reversed));
+        asTenant(schoolA, () -> service.approve(tutorA, linkA, reversed));
         asTenant(schoolA, () -> service.reverse(tutorA, reversed, "Dia errado."));
 
         for (long id : new long[] {submitted, approved, rejected, reversed}) {
@@ -215,7 +219,7 @@ class HourRegistryApiIT extends IntegrationTest {
         assertThat(duplicate.getBody().getDetail()).isEqualTo("Já existe um registo de horas para este dia.");
 
         submit(first);
-        asTenant(schoolA, () -> service.approve(tutorA, first));
+        asTenant(schoolA, () -> service.approve(tutorA, linkA, first));
         asTenant(schoolA, () -> service.reverse(tutorA, first, "Faltou meia hora."));
 
         long replacement = createId(TODAY);
@@ -235,7 +239,7 @@ class HourRegistryApiIT extends IntegrationTest {
     void summaryReturnsApprovedMinutesAndRequiredHours() {
         long id = createId(TODAY);
         submit(id);
-        asTenant(schoolA, () -> service.approve(tutorA, id));
+        asTenant(schoolA, () -> service.approve(tutorA, linkA, id));
         createId(SATURDAY);
 
         Summary summary = get("/api/internships/{i}/hours-summary", anaInternship).body(Summary.class);
@@ -285,7 +289,7 @@ class HourRegistryApiIT extends IntegrationTest {
         long brunoRegistry = asTenant(schoolB, () -> service.create(brunoId, internshipInB,
                 new HourEntry(LocalDate.parse(TODAY), LocalTime.of(9, 0), LocalTime.of(17, 0), 0))).getId();
         asTenant(schoolB, () -> service.submit(brunoId, internshipInB, brunoRegistry));
-        asTenant(schoolB, () -> service.approve(tutorB, brunoRegistry));
+        asTenant(schoolB, () -> service.approve(tutorB, linkB, brunoRegistry));
 
         assertThat(get("/api/internships/{i}/hour-registries", internshipInB).toBodilessEntity().getStatusCode())
                 .isEqualTo(HttpStatus.NOT_FOUND);

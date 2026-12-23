@@ -1,6 +1,7 @@
 package com.simaomonteiro.internshiplogbook.auth;
 
-import com.simaomonteiro.internshiplogbook.auth.CredentialsLookup.Credentials;
+import com.simaomonteiro.internshiplogbook.crosstenant.CredentialsLookup;
+import com.simaomonteiro.internshiplogbook.crosstenant.CredentialsLookup.Credentials;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.security.crypto.password.PasswordEncoder;

@@ -1,21 +1,22 @@
-package com.simaomonteiro.internshiplogbook.auth;
+package com.simaomonteiro.internshiplogbook.crosstenant;
 
+import static com.simaomonteiro.internshiplogbook.jdbc.Timestamps.instant;
+import static com.simaomonteiro.internshiplogbook.jdbc.Timestamps.utc;
+
+import com.simaomonteiro.internshiplogbook.auth.Role;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-// segunda consulta que atravessa escolas (a primeira e o CredentialsLookup): o pedido de refresh chega sem access
-// token valido, por isso ainda nao ha tenant e a tabela le-se fora do filtro do Hibernate
+// o pedido de refresh e o logout chegam sem access token valido, por isso ainda nao ha escola na sessao (ver package-info)
 @Component
-class RefreshTokenStore {
+public class RefreshTokenStore {
 
-    record StoredRefreshToken(long id, long tenantId, long userId, Role role, Instant sessionStartedAt,
-                              Instant expiresAt, Instant usedAt, Instant revokedAt) {
+    public record StoredRefreshToken(long id, long tenantId, long userId, Role role, Instant sessionStartedAt,
+                                     Instant expiresAt, Instant usedAt, Instant revokedAt) {
     }
 
     private final JdbcTemplate jdbcTemplate;
@@ -24,8 +25,8 @@ class RefreshTokenStore {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    void insert(String tokenHash, long tenantId, long userId, Role role, Instant sessionStartedAt,
-                Instant expiresAt, Instant createdAt) {
+    public void insert(String tokenHash, long tenantId, long userId, Role role, Instant sessionStartedAt,
+                       Instant expiresAt, Instant createdAt) {
         jdbcTemplate.update("""
                         INSERT INTO refresh_token
                             (tenant_id, user_id, role, token_hash, session_started_at, expires_at, created_at)
@@ -36,7 +37,7 @@ class RefreshTokenStore {
     }
 
     // FOR UPDATE: um segundo refresh com o mesmo token espera pelo primeiro e ve-o ja usado
-    Optional<StoredRefreshToken> findByHashForUpdate(String tokenHash) {
+    public Optional<StoredRefreshToken> findByHashForUpdate(String tokenHash) {
         return jdbcTemplate.query("""
                         SELECT id, tenant_id, user_id, role, session_started_at, expires_at, used_at, revoked_at
                         FROM refresh_token
@@ -48,17 +49,17 @@ class RefreshTokenStore {
                 .findFirst();
     }
 
-    void markUsed(long id, Instant usedAt) {
+    public void markUsed(long id, Instant usedAt) {
         jdbcTemplate.update("UPDATE refresh_token SET used_at = ? WHERE id = ?", utc(usedAt), id);
     }
 
-    void revokeAllOf(long userId, Role role, Instant revokedAt) {
+    public void revokeAllOf(long userId, Role role, Instant revokedAt) {
         jdbcTemplate.update(
                 "UPDATE refresh_token SET revoked_at = ? WHERE user_id = ? AND role = ? AND revoked_at IS NULL",
                 utc(revokedAt), userId, role.name());
     }
 
-    void revokeByHash(String tokenHash, Instant revokedAt) {
+    public void revokeByHash(String tokenHash, Instant revokedAt) {
         jdbcTemplate.update(
                 "UPDATE refresh_token SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
                 utc(revokedAt), tokenHash);
@@ -74,14 +75,5 @@ class RefreshTokenStore {
                 instant(rs, "expires_at"),
                 instant(rs, "used_at"),
                 instant(rs, "revoked_at"));
-    }
-
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
-        return value == null ? null : value.toInstant();
-    }
-
-    private static OffsetDateTime utc(Instant instant) {
-        return instant.atOffset(ZoneOffset.UTC);
     }
 }

@@ -1,12 +1,18 @@
 package com.simaomonteiro.internshiplogbook;
 
+import com.simaomonteiro.internshiplogbook.auth.TutorLinkDelivery;
 import com.simaomonteiro.internshiplogbook.security.TokenClaims;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.HexFormat;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Supplier;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -70,15 +76,29 @@ public abstract class IntegrationTest {
         return CLOCK;
     }
 
+    static final RecordingTutorLinkDelivery DELIVERIES = new RecordingTutorLinkDelivery();
+
+    @TestBean(methodName = "testTutorLinkDelivery")
+    TutorLinkDelivery tutorLinkDelivery;
+
+    static TutorLinkDelivery testTutorLinkDelivery() {
+        return DELIVERIES;
+    }
+
     @BeforeEach
     void resetClock() {
         CLOCK.set(START);
     }
 
     @BeforeEach
+    void clearDeliveries() {
+        DELIVERIES.clear();
+    }
+
+    @BeforeEach
     void cleanDatabase() {
         jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor, refresh_token, company, company_tutor, internship, "
-                + "hour_registry RESTART IDENTITY CASCADE");
+                + "tutor_link, hour_registry RESTART IDENTITY CASCADE");
     }
 
     @AfterEach
@@ -159,6 +179,26 @@ public abstract class IntegrationTest {
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                         """,
                 Long.class, tenantId, internId, supervisorId, tutorId, companyId, startDate, endDate, requiredHours);
+    }
+
+    // link valido de 7 dias com um token que ninguem conhece: serve so para ter um validated_via_link_id
+    protected long insertTutorLink(long tenantId, long tutorId) {
+        return jdbcTemplate.queryForObject("""
+                        INSERT INTO tutor_link (tenant_id, tutor_id, token_hash, expires_at, created_at)
+                        VALUES (?, ?, ?, ?, ?) RETURNING id
+                        """,
+                Long.class, tenantId, tutorId, sha256Hex(UUID.randomUUID().toString()),
+                CLOCK.instant().plus(Duration.ofDays(7)).atOffset(ZoneOffset.UTC),
+                CLOCK.instant().atOffset(ZoneOffset.UTC));
+    }
+
+    protected static String sha256Hex(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     // poe na thread do teste a mesma autenticacao que o filtro do resource server poe num pedido com JWT

@@ -99,7 +99,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - a tabela so guarda o hash: o valor do cookie nao aparece em nenhuma coluna;
      - os refresh tokens de um estagiario e de um professor com o mesmo id nao se misturam: revogar os de um nao afeta os do outro.
 
-3. **Registos de horas** (decisoes 1 e 3 do design doc)
+3. **Registos de horas** (decisoes 1 e 3 do design doc) - feito
    - Sem dependencias novas.
    - Migracao `V4`, todas as tabelas com tenant_id FK para school, e FKs compostas (tenant_id, id) nas ligacoes entre tabelas com tenant_id (com UNIQUE (tenant_id, id) no intern e no school_supervisor, por ALTER TABLE):
      - `company` (id, tenant_id, name);
@@ -137,8 +137,36 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - apagar um DRAFT devolve 204 e o registo desaparece; apagar um registo SUBMITTED, APPROVED, REJECTED ou REVERSED devolve 409;
      - um estagiario que pede o estagio ou um registo de outro estagiario recebe 404;
      - isolamento: um estagiario da escola A nao chega a dados da escola B.
-4. **Acesso do tutor por link**: `TutorLink`, hash SHA-256, sessao curta, menor privilegio.
+4. **Acesso do tutor por link** (decisoes 1 e 4 do design doc)
+   - Sem dependencias novas.
+   - Migracao `V5`:
+     - `tutor_link` (id, tenant_id, tutor_id, token_hash SHA-256 em hex UNIQUE com CHECK do formato, expires_at, revoked_at, created_at), com UNIQUE (tenant_id, id) e FK composta (tenant_id, tutor_id) para company_tutor;
+     - no `hour_registry`, a FK composta (tenant_id, validated_via_link_id) para tutor_link.
+   - `TutorLinkService.issue(tutor)`: revoga os links ativos desse tutor, cria um novo (32 bytes de SecureRandom em base64url, so o hash e guardado, validade de 7 dias) e entrega-o por `TutorLinkDelivery`.
+     - Neste passo nao ha implementacao real da entrega: nos testes, uma implementacao falsa guarda os links entregues. A implementacao por email chega no passo 5.
+     - O token nunca e escrito no log.
+     - Nao ha endpoint para emitir links: quem os emite no passo 5 e o job dos lembretes.
+   - `POST /api/auth/tutor/session`, com o token no corpo. Procura o hash com JdbcTemplate. Se o link existir, nao tiver expirado e nao estiver revogado, devolve um access token JWT com role TUTOR, sub (o id do tutor), tenant_id (da linha do link) e link_id, valido 30 minutos. Caso contrario, 401 com uma mensagem generica.
+   - `POST /api/auth/tutor/new-link`, com o token antigo no corpo (pode estar expirado ou revogado). Se corresponder a um link e o tutor nao tiver pedido um link nos ultimos 15 minutos, emite um link novo para o email guardado do tutor. Responde sempre 202, com o mesmo corpo, aconteca o que acontecer.
+   - As tres consultas que atravessam escolas (login, refresh e link do tutor) ficam num unico pacote, com um comentario a explicar porque.
+   - Endpoints so para TUTOR (`/api/tutor/**`). Em cada pedido, confirma-se que o link_id do JWT nao esta revogado; se estiver, 401:
+     - `GET /api/tutor/internships`: os estagios de que e tutor;
+     - `GET /api/tutor/internships/{id}/hour-registries`, com filtro opcional por estado;
+     - `POST /api/tutor/hour-registries/{id}/approve`;
+     - `POST /api/tutor/hour-registries/{id}/reject`, com o motivo no corpo;
+     - `POST /api/tutor/hour-registries/{id}/reverse`, com o motivo no corpo.
+   - Um estagio ou registo que nao seja de um estagio dele devolve 404. Uma transicao que o estado nao permite devolve 409. A validacao grava validated_via_link_id a partir do JWT.
+   - Criterios de aceitacao:
+     - um link valido da um JWT com role TUTOR, o tenant_id e o link_id certos; um link expirado, revogado ou inventado da 401, sempre com a mesma mensagem;
+     - emitir um link novo revoga o anterior: o antigo deixa de abrir sessao;
+     - com o link revogado depois de aberta a sessao, o pedido seguinte do tutor da 401, mesmo com o JWT ainda dentro dos 30 minutos;
+     - o JWT do tutor deixa de ser aceite aos 30 minutos (com o MutableClock);
+     - o new-link responde 202 com o mesmo corpo para um token valido, um expirado e um inventado; so os dois primeiros geram um link novo, e um segundo pedido dentro de 15 minutos nao gera outro;
+     - o tutor aprova, rejeita e reverte, e o registo fica com validated_by, validated_via_link_id e reversed_by certos; o total do estagiario passa a contar o registo aprovado;
+     - um tutor nao chega aos estagios nem aos registos de outro tutor da mesma escola (404) nem de outra escola;
+     - um JWT de INTERN ou SUPERVISOR em `/api/tutor/**` da 403, e um JWT de TUTOR nos endpoints do estagiario tambem da 403;
+     - a tabela tutor_link nunca contem o token em claro, e o token nao aparece nos logs.
 5. **Outbox e lembretes**: `OutboxMessage`, job `@Scheduled`, tentativas e FAILED, lembretes escola a escola.
 6. **Texto, PDF e S3**: jsoup, template Thymeleaf com OpenHTMLtoPDF, upload antes da linha, limpeza de orfaos. MinIO em local.
 
-Os passos 4 a 6 so se detalham quando chegar a vez deles.
+Os passos 5 e 6 so se detalham quando chegar a vez deles.

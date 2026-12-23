@@ -81,19 +81,37 @@ public class HourRegistryService {
         return new HoursSummary(approvedMinutes, internship.getRequiredHours());
     }
 
-    // tutor: sem endpoint ate ao passo 4
+    // tutor: so os estagios de que e tutor; um registo de outro estagio da 404, como se nao existisse
+
+    @Transactional(readOnly = true)
+    public List<Internship> internshipsOfTutor(long tutorId) {
+        return internships.findByTutorIdOrderByStartDateAscIdAsc(tutorId);
+    }
+
+    // status null lista todos menos os DRAFT: um rascunho e so do estagiario, e por isso que se pode apagar (decisao 3)
+    @Transactional(readOnly = true)
+    public List<HourRegistry> listForTutor(long tutorId, long internshipId, HourRegistryStatus status) {
+        Internship internship = internships.findByIdAndTutorId(internshipId, tutorId)
+                .orElseThrow(HourRegistryNotFoundException::new);
+        if (status == HourRegistryStatus.DRAFT) {
+            return List.of();
+        }
+        return status == null
+                ? registries.findByInternshipIdAndStatusNotOrderByWorkDateAscIdAsc(internship.getId(), HourRegistryStatus.DRAFT)
+                : registries.findByInternshipIdAndStatusOrderByWorkDateAscIdAsc(internship.getId(), status);
+    }
 
     @Transactional
-    public HourRegistry approve(long tutorId, long id) {
+    public HourRegistry approve(long tutorId, long viaLinkId, long id) {
         HourRegistry registry = registryOfTutor(tutorId, id);
-        registry.approve(tutor(tutorId), clock.instant());
+        registry.approve(tutor(tutorId), viaLinkId, clock.instant());
         return registry;
     }
 
     @Transactional
-    public HourRegistry reject(long tutorId, long id, String reason) {
+    public HourRegistry reject(long tutorId, long viaLinkId, long id, String reason) {
         HourRegistry registry = registryOfTutor(tutorId, id);
-        registry.reject(tutor(tutorId), reason, clock.instant());
+        registry.reject(tutor(tutorId), viaLinkId, reason, clock.instant());
         return registry;
     }
 
@@ -116,8 +134,7 @@ public class HourRegistryService {
 
     private HourRegistry registryOfTutor(long tutorId, long id) {
         HourRegistry registry = registries.findById(id).orElseThrow(HourRegistryNotFoundException::new);
-        internships.findById(registry.getInternshipId())
-                .filter(internship -> internship.getTutorId() == tutorId)
+        internships.findByIdAndTutorId(registry.getInternshipId(), tutorId)
                 .orElseThrow(HourRegistryNotFoundException::new);
         return registry;
     }

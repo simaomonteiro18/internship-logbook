@@ -11,4 +11,8 @@ public interface HourRegistryRepository extends JpaRepository<HourRegistry, Long
     List<HourRegistry> findByInternshipIdOrderByWorkDateAscIdAsc(Long internshipId);
 
     List<HourRegistry> findByInternshipIdAndStatus(Long internshipId, HourRegistryStatus status);
+
+    List<HourRegistry> findByInternshipIdAndStatusOrderByWorkDateAscIdAsc(Long internshipId, HourRegistryStatus status);
+
+    List<HourRegistry> findByInternshipIdAndStatusNotOrderByWorkDateAscIdAsc(Long internshipId, HourRegistryStatus status);
 }
