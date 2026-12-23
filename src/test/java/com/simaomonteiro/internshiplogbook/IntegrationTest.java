@@ -57,8 +57,10 @@ public abstract class IntegrationTest {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("jwt.secret", () -> JWT_SECRET);
-        // os testes chamam o job do outbox diretamente; agendado, corria a meio de um teste
+        // os testes chamam os jobs diretamente; agendados, corriam a meio de um teste
         registry.add("outbox.cron", () -> "-");
+        registry.add("reminders.cron", () -> "-");
+        registry.add("cleanup.cron", () -> "-");
     }
 
     @Value("${local.server.port}")

@@ -44,6 +44,14 @@ outbox:
   # a cada minuto; "-" desliga o job (os testes chamam-no diretamente)
   cron: ${OUTBOX_CRON:0 * * * * *}
 
+# hora de Lisboa (zone no @Scheduled); "-" desliga o job (os testes chamam-no diretamente)
+reminders:
+  # sextas as 16h
+  cron: ${REMINDERS_CRON:0 0 16 * * FRI}
+cleanup:
+  # todos os dias as 3h
+  cron: ${CLEANUP_CRON:0 0 3 * * *}
+
 management:
   endpoints:
     web:
