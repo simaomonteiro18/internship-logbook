@@ -105,7 +105,8 @@ public abstract class IntegrationTest {
     @BeforeEach
     void cleanDatabase() {
         jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor, refresh_token, company, company_tutor, internship, "
-                + "tutor_link, hour_registry, outbox_message, job_run RESTART IDENTITY CASCADE");
+                + "tutor_link, hour_registry, outbox_message, job_run, weekly_activity, notebook_final_section "
+                + "RESTART IDENTITY CASCADE");
     }
 
     @AfterEach
