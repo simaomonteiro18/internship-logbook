@@ -502,9 +502,15 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 ## 10. Texto escrito pelo estagiário
 
-**Decisão:** Todas as semanas o estagiário escreve a descrição das atividades e a reflexão da semana; no fim do estágio escreve a caracterização da empresa e a autoavaliação. Tudo num editor com negrito, itálico e listas. Antes de ser gravado, o HTML passa por um sanitizador com lista branca (Safelist do jsoup), que só deixa \<b\>, \<i\>, \<ul\>, \<li\> e \<p\>, sem atributos. Tudo o resto é removido.
+**Decisão:** Todas as semanas o estagiário escreve a descrição das atividades e a reflexão da semana; no fim do estágio escreve a caracterização da empresa e a autoavaliação. Tudo num editor com negrito, itálico e listas. Antes de ser gravado, o HTML passa por um sanitizador com lista branca (Safelist do jsoup), que só deixa \<b\>, \<strong\>, \<i\>, \<em\>, \<ul\>, \<li\>, \<p\> e \<br\>, sem atributos. Tudo o resto é removido.
 
-**Porquê:** A formatação é importante num documento como este, que é avaliado pela escola: as tarefas de uma semana leem-se melhor numa lista do que num bloco de texto. Sanitiza-se ao gravar, e não só ao gerar o PDF, porque a API pode ser chamada sem passar pelo editor e porque o texto guardado também é mostrado no browser do professor, não só no PDF.
+- Limites por campo: 5000 caracteres na descrição semanal, 3000 na reflexão semanal e 8000 na caracterização da empresa e na autoavaliação. Contam-se sobre o HTML recebido, antes de sanitizar.
+
+- Cada semana grava-se com um PUT identificado pela segunda-feira dessa semana (PUT /api/internships/{id}/weekly-activities/{weekStart}). O PUT é idempotente: repetir o mesmo pedido deixa uma só linha, com o conteúdo do último.
+
+- Por agora, só o estagiário lê o seu texto. O professor acompanhante vê-o no caderno entregue.
+
+**Porquê:** A formatação é importante num documento como este, que é avaliado pela escola: as tarefas de uma semana leem-se melhor numa lista do que num bloco de texto. Sanitiza-se ao gravar, e não só ao gerar o PDF, porque a API pode ser chamada sem passar pelo editor e porque o texto guardado volta a ser mostrado no browser, no editor do estagiário, e não só no PDF.
 
 **Alternativas rejeitadas:**
 
@@ -520,7 +526,9 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - Ao gravar, o sanitizador remove tudo o que o aluno colou do Word e não está na lista, como cores, tabelas e tamanhos de letra. Para o que o aluno vê no editor ser igual ao que fica gravado, o editor só pode oferecer negrito, itálico e listas.
 
-- Texto gigante: limite de caracteres por campo (por exemplo, 5000 na descrição e 3000 na reflexão). É validado no backend com @Size no DTO, como as validações das horas, e antes de sanitizar, para que um pedido enorme seja recusado sem ser processado. O contador no editor serve só de ajuda ao aluno: quem chama a API diretamente passa por cima dele.
+- Texto gigante: limite de caracteres por campo (5000 na descrição, 3000 na reflexão, 8000 na caracterização da empresa e na autoavaliação). É validado no backend com @Size no DTO, como as validações das horas, e antes de sanitizar, para que um pedido enorme seja recusado sem ser processado. O contador no editor serve só de ajuda ao aluno: quem chama a API diretamente passa por cima dele.
+
+- As tags contam para o limite: como se conta o HTML recebido, um texto com muitas listas e negritos chega ao limite com menos texto visível do que um texto simples. O contador do editor tem de contar o HTML, e não só o texto, para o aluno não ver um texto aceite no editor recusado ao gravar.
 
 ## 11. Login e sessão
 

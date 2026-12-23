@@ -121,6 +121,30 @@ class CrossSchoolForeignKeysIT extends IntegrationTest {
         insertValidatedRegistry(a.school(), internshipA, a.tutor(), linkA);
     }
 
+    @Test
+    void weeklyActivityOfSchoolBForInternshipOfSchoolAIsRefused() {
+        long internshipA = insertInternship(a.school(), a.intern(), a.supervisor(), a.tutor(), a.company(),
+                START_DATE, END_DATE, 300);
+
+        assertThatThrownBy(() -> insertWeeklyActivity(b.school(), internshipA))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_weekly_activity_internship");
+
+        insertWeeklyActivity(a.school(), internshipA);
+    }
+
+    @Test
+    void finalSectionOfSchoolBForInternshipOfSchoolAIsRefused() {
+        long internshipA = insertInternship(a.school(), a.intern(), a.supervisor(), a.tutor(), a.company(),
+                START_DATE, END_DATE, 300);
+
+        assertThatThrownBy(() -> insertFinalSection(b.school(), internshipA))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_notebook_final_section_internship");
+
+        insertFinalSection(a.school(), internshipA);
+    }
+
     private SchoolData schoolData(String letter) {
         String domain = "escola-" + letter.toLowerCase() + ".pt";
         long school = insertSchool("Escola " + letter);
@@ -138,6 +162,22 @@ class CrossSchoolForeignKeysIT extends IntegrationTest {
                      validated_by, reversed_by, created_at, updated_at)
                 VALUES (?, ?, DATE '2026-09-11', TIME '09:00', TIME '17:00', 0, ?, ?, ?, now(), now())
                 """, tenantId, internshipId, status, validatedBy, reversedBy);
+    }
+
+    private void insertWeeklyActivity(long tenantId, long internshipId) {
+        jdbcTemplate.update("""
+                INSERT INTO weekly_activity
+                    (tenant_id, internship_id, week_start, description_html, reflection_html, created_at, updated_at)
+                VALUES (?, ?, DATE '2026-09-07', '<p>Texto</p>', '', now(), now())
+                """, tenantId, internshipId);
+    }
+
+    private void insertFinalSection(long tenantId, long internshipId) {
+        jdbcTemplate.update("""
+                INSERT INTO notebook_final_section
+                    (tenant_id, internship_id, company_description_html, self_assessment_html, created_at, updated_at)
+                VALUES (?, ?, '<p>Empresa</p>', '', now(), now())
+                """, tenantId, internshipId);
     }
 
     private void insertValidatedRegistry(long tenantId, long internshipId, long validatedBy, long viaLinkId) {
