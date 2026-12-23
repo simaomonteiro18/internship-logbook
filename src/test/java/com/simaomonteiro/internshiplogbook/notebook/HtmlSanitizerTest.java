@@ -15,6 +15,25 @@ class HtmlSanitizerTest {
         assertThat(sanitizer.sanitize(html)).isEqualTo(html);
     }
 
+    // os editores costumam produzir <strong> e <em> em vez de <b> e <i>
+    @Test
+    void keepsStrongEmAndLineBreaks() {
+        String html = "<p><strong>Forte</strong>, <em>ênfase</em> e uma quebra<br>de linha</p>";
+
+        assertThat(sanitizer.sanitize(html)).isEqualTo(html);
+    }
+
+    @Test
+    void lineBreakIsKeptAndLinesAreNotJoined() {
+        assertThat(sanitizer.sanitize("linha um<br>linha dois")).isEqualTo("linha um<br>linha dois");
+    }
+
+    @Test
+    void strongLosesItsAttributeAndKeepsTheTag() {
+        assertThat(sanitizer.sanitize("<strong style=\"color:red;font-size:20pt\">importante</strong>"))
+                .isEqualTo("<strong>importante</strong>");
+    }
+
     @Test
     void removesScriptWithItsContent() {
         assertThat(sanitizer.sanitize("<p>Olá</p><script>alert('x')</script><p>Adeus</p>"))
@@ -42,10 +61,11 @@ class HtmlSanitizerTest {
     @Test
     void removesAllAttributesFromAllowedTags() {
         String html = "<p class=\"x\" style=\"color:red\" onclick=\"alert(1)\">Texto <b id=\"y\" style=\"font-size:20pt\">forte</b>"
-                + " e <i title=\"t\">inclinado</i></p><ul type=\"disc\"><li value=\"3\" onmouseover=\"alert(2)\">Um</li></ul>";
+                + " e <i title=\"t\">inclinado</i><br class=\"z\"><em lang=\"pt\">fim</em></p>"
+                + "<ul type=\"disc\"><li value=\"3\" onmouseover=\"alert(2)\">Um</li></ul>";
 
         assertThat(sanitizer.sanitize(html))
-                .isEqualTo("<p>Texto <b>forte</b> e <i>inclinado</i></p><ul><li>Um</li></ul>");
+                .isEqualTo("<p>Texto <b>forte</b> e <i>inclinado</i><br><em>fim</em></p><ul><li>Um</li></ul>");
     }
 
     @Test

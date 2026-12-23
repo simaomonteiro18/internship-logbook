@@ -10,7 +10,8 @@ import org.springframework.stereotype.Component;
 public class HtmlSanitizer {
 
     // alargar a lista e uma decisao de seguranca: um <img> faz o gerador do PDF ir buscar o URL (SSRF)
-    private static final Safelist SAFELIST = Safelist.none().addTags("b", "i", "ul", "li", "p");
+    private static final Safelist SAFELIST = Safelist.none()
+            .addTags("b", "strong", "i", "em", "ul", "li", "p", "br");
 
     public String sanitize(String html) {
         // sem pretty print, para o texto gravado nao ganhar quebras de linha e indentacao que o estagiario nao escreveu
