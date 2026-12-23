@@ -3,6 +3,9 @@ package com.simaomonteiro.internshiplogbook;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.simaomonteiro.internshiplogbook.auth.IssuedTutorLink;
+import com.simaomonteiro.internshiplogbook.auth.TutorLinkService;
+import com.simaomonteiro.internshiplogbook.company.CompanyTutorRepository;
 import com.simaomonteiro.internshiplogbook.notebook.NotebookFinalSectionRepository;
 import com.simaomonteiro.internshiplogbook.notebook.NotebookFinalSectionService;
 import com.simaomonteiro.internshiplogbook.notebook.WeeklyActivity;
@@ -24,11 +27,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.RestClient;
 
 class NotebookTextApiIT extends IntegrationTest {
 
@@ -55,11 +60,19 @@ class NotebookTextApiIT extends IntegrationTest {
     WeeklyActivityRepository activityRepository;
 
     @Autowired
+    TutorLinkService tutorLinkService;
+
+    @Autowired
+    CompanyTutorRepository tutors;
+
+    @Autowired
     NotebookFinalSectionRepository sectionRepository;
 
     long schoolA;
     long schoolB;
+    long anaId;
     long ruiId;
+    long tutorA;
     long brunoId;
     long anaInternship;
     long ruiInternship;
@@ -71,11 +84,11 @@ class NotebookTextApiIT extends IntegrationTest {
         schoolA = insertSchool("Escola A");
         schoolB = insertSchool("Escola B");
 
-        long anaId = insertIntern(schoolA, "Ana Silva", "ana@escola-a.pt", "palavra-passe-da-ana");
+        anaId = insertIntern(schoolA, "Ana Silva", "ana@escola-a.pt", "palavra-passe-da-ana");
         ruiId = insertIntern(schoolA, "Rui Lopes", "rui@escola-a.pt", "palavra-passe-do-rui");
         long carla = insertSupervisor(schoolA, "Carla Sousa", "carla@escola-a.pt", "palavra-passe-da-carla");
         long companyA = insertCompany(schoolA, "Oficina Lda");
-        long tutorA = insertTutor(schoolA, companyA, "Rita Gomes", "rita@oficina.pt");
+        tutorA = insertTutor(schoolA, companyA, "Rita Gomes", "rita@oficina.pt");
         anaInternship = insertInternship(schoolA, anaId, carla, tutorA, companyA,
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 300);
         ruiInternship = insertInternship(schoolA, ruiId, carla, tutorA, companyA,
@@ -301,18 +314,40 @@ class NotebookTextApiIT extends IntegrationTest {
                 .containsExactly("<p>Do Rui</p>");
     }
 
+    // o texto e so do estagiario: o professor ve-o no caderno entregue, e o tutor nunca (decisao 10)
     @Test
-    void supervisorTokenGives403() {
+    void supervisorAndTutorTokensGet403OnTheFourEndpoints() {
+        putWeek(anaInternship, LAST_WEEK, "<p>Da Ana</p>", "");
         String carla = accessToken("supervisor", "carla@escola-a.pt", "palavra-passe-da-carla");
+        String rita = tutorToken(schoolA, tutorA);
 
-        HttpStatusCode status = api().get()
-                .uri("/api/internships/{i}/weekly-activities", anaInternship)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + carla)
-                .retrieve()
-                .toBodilessEntity()
-                .getStatusCode();
+        for (String token : List.of(carla, rita)) {
+            assertThat(nonInternRequests(token)).allSatisfy(response ->
+                    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+        }
+    }
 
-        assertThat(status).isEqualTo(HttpStatus.FORBIDDEN);
+    // o sub do JWT do tutor e o id na tabela company_tutor; se o role nao fosse verificado, um tutor com o mesmo id
+    // do estagiario passava pelo controller como se fosse o estagiario, porque o tenant_id tambem e o mesmo
+    @Test
+    void tutorWithTheSameIdAsTheInternNeitherReadsNorWritesTheText() {
+        assertThat(tutorA).isEqualTo(anaId);
+        putWeek(anaInternship, LAST_WEEK, "<p>Da Ana</p>", "<p>Reflexão da Ana</p>");
+        putFinalSection(anaInternship, "<p>Empresa da Ana</p>", "<p>Autoavaliação da Ana</p>");
+        List<Map<String, Object>> weeksBefore = jdbcTemplate.queryForList("SELECT * FROM weekly_activity ORDER BY id");
+        List<Map<String, Object>> sectionsBefore = jdbcTemplate.queryForList("SELECT * FROM notebook_final_section ORDER BY id");
+
+        String rita = tutorToken(schoolA, tutorA);
+        // um minuto depois, uma gravacao que passasse mudava pelo menos o updated_at
+        CLOCK.advance(Duration.ofMinutes(1));
+
+        assertThat(nonInternRequests(rita)).allSatisfy(response -> {
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            // o 403 vem sem corpo: nada do texto da Ana sai na resposta
+            assertThat(response.getBody()).isNullOrEmpty();
+        });
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM weekly_activity ORDER BY id")).isEqualTo(weeksBefore);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM notebook_final_section ORDER BY id")).isEqualTo(sectionsBefore);
     }
 
     // teste de fuga: pela API a Ana nao chega ao texto do Bruno, e pelos repositorios, com a escola A na sessao,
@@ -338,6 +373,39 @@ class NotebookTextApiIT extends IntegrationTest {
         assertThat(asTenant(schoolB, () -> activityRepository.findByInternshipIdOrderByWeekStartAsc(internshipInB)))
                 .extracting(WeeklyActivity::getId).containsExactly(brunoWeek.getId());
         assertThat(asTenant(schoolB, () -> sectionRepository.findByInternshipId(internshipInB))).isPresent();
+    }
+
+    // os quatro endpoints do texto, com o token dado; o corpo vem como texto para se ver o que sai na resposta
+    private List<ResponseEntity<String>> nonInternRequests(String token) {
+        Map<String, String> week = Map.of("descriptionHtml", "<p>Do intruso</p>", "reflectionHtml", "");
+        Map<String, String> section = Map.of("companyDescriptionHtml", "<p>Do intruso</p>", "selfAssessmentHtml", "");
+        return List.of(
+                request(HttpMethod.GET, "/api/internships/" + anaInternship + "/weekly-activities", token, null),
+                request(HttpMethod.PUT, "/api/internships/" + anaInternship + "/weekly-activities/" + LAST_WEEK, token, week),
+                request(HttpMethod.GET, "/api/internships/" + anaInternship + "/final-section", token, null),
+                request(HttpMethod.PUT, "/api/internships/" + anaInternship + "/final-section", token, section));
+    }
+
+    private ResponseEntity<String> request(HttpMethod method, String uri, String token, Object body) {
+        RestClient.RequestBodySpec spec = api().method(method)
+                .uri(uri)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        if (body != null) {
+            spec.contentType(MediaType.APPLICATION_JSON).body(body);
+        }
+        return spec.retrieve().toEntity(String.class);
+    }
+
+    private String tutorToken(long tenantId, long tutorId) {
+        IssuedTutorLink link = tutorLinkService.issue(asTenant(tenantId, () -> tutors.findById(tutorId).orElseThrow()));
+        ResponseEntity<LoginResponse> response = api().post()
+                .uri("/api/auth/tutor/session")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("token", link.token()))
+                .retrieve()
+                .toEntity(LoginResponse.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        return response.getBody().accessToken();
     }
 
     private String loginAna() {
