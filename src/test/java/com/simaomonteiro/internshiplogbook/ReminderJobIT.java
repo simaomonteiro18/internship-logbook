@@ -8,6 +8,8 @@ import com.simaomonteiro.internshiplogbook.outbox.OutboxJob;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -106,10 +108,6 @@ class ReminderJobIT extends IntegrationTest {
 
         assertThat(tutorLinkRows()).extracting(row -> row.get("tutor_id") + " " + row.get("status"))
                 .containsExactlyInAnyOrder(rita + " PENDING", paulo + " SENT", paulo + " PENDING");
-
-        // uma segunda execucao nao repete os lembretes que ainda estao PENDING
-        job.recordReminders();
-        assertThat(tutorLinkRows()).hasSize(3);
     }
 
     @Test
@@ -123,6 +121,7 @@ class ReminderJobIT extends IntegrationTest {
 
             assertThat(job.recordReminders()).isFalse();
             assertThat(tutorLinkRows()).isEmpty();
+            assertThat(jobRuns()).isEmpty();
             assertThat(output).contains("Lembretes nao corridos: outra instancia tem o lock " + ReminderJob.LOCK_KEY);
 
             assertThat(advisory(other, "SELECT pg_advisory_unlock(?)", ReminderJob.LOCK_KEY)).isTrue();
@@ -142,25 +141,15 @@ class ReminderJobIT extends IntegrationTest {
         insertRegistry(schoolA, joaoInternship, MONDAY, "SUBMITTED");
         insertRegistry(schoolB, brunoInternship, MONDAY, "SUBMITTED");
         // a escola A vem primeiro; a linha da Rita grava-se, a do Paulo rebenta, e a transacao da escola A desfaz as duas
-        jdbcTemplate.execute("""
-                CREATE FUNCTION fail_for_paulo() RETURNS TRIGGER AS $$
-                BEGIN
-                    IF (NEW.payload ->> 'tutorId')::BIGINT = %d THEN
-                        RAISE EXCEPTION 'falha da escola A (teste)';
-                    END IF;
-                    RETURN NEW;
-                END $$ LANGUAGE plpgsql
-                """.formatted(paulo));
-        jdbcTemplate.execute("CREATE TRIGGER fail_for_paulo BEFORE INSERT ON outbox_message "
-                + "FOR EACH ROW EXECUTE FUNCTION fail_for_paulo()");
+        failOutboxInsertsFor(paulo);
         try {
             assertThat(job.recordReminders()).isTrue();
         } finally {
-            jdbcTemplate.execute("DROP TRIGGER fail_for_paulo ON outbox_message");
-            jdbcTemplate.execute("DROP FUNCTION fail_for_paulo()");
+            stopFailing();
         }
 
         assertThat(tutorLinkRows()).extracting(row -> row.get("tutor_id")).containsExactly(marta);
+        assertThat(jobRuns()).containsExactly(schoolB + " 2026-09-18");
         assertThat(output)
                 .contains("Erro nos lembretes da escola " + schoolA)
                 .contains("falha da escola A (teste)")
@@ -181,6 +170,97 @@ class ReminderJobIT extends IntegrationTest {
         assertThat(output)
                 .contains("Lembretes gravados na escola " + schoolA + ": 2")
                 .contains("Lembretes gravados na escola " + schoolB + ": 1");
+    }
+
+    @Test
+    void twoRunsInTheSameWeekRecordRemindersOnlyOnce(CapturedOutput output) {
+        insertRegistry(schoolA, anaInternship, MONDAY, "SUBMITTED");
+        insertRegistry(schoolB, brunoInternship, MONDAY, "SUBMITTED");
+
+        job.recordReminders();
+        assertThat(tutorLinkRows()).hasSize(2);
+        // o outbox ja enviou os lembretes: sem linhas PENDING, so o job_run trava a segunda execucao
+        markAllSent();
+
+        // domingo as 23h30 em Lisboa, ainda na mesma semana
+        CLOCK.set(Instant.parse("2026-09-20T22:30:00Z"));
+        job.recordReminders();
+
+        assertThat(tutorLinkRows()).hasSize(2);
+        assertThat(jobRuns()).containsExactlyInAnyOrder(schoolA + " 2026-09-18", schoolB + " 2026-09-18");
+        assertThat(output)
+                .contains("Lembretes gravados na escola " + schoolA + ": nenhum, ja tratada nesta semana")
+                .contains("Lembretes gravados na escola " + schoolB + ": nenhum, ja tratada nesta semana");
+    }
+
+    @Test
+    void aSchoolThatFailedIsTreatedInTheNextRunAndTreatedSchoolsAreNot() {
+        insertRegistry(schoolA, anaInternship, MONDAY, "SUBMITTED");
+        insertRegistry(schoolA, joaoInternship, MONDAY, "SUBMITTED");
+        insertRegistry(schoolB, brunoInternship, MONDAY, "SUBMITTED");
+        failOutboxInsertsFor(paulo);
+        try {
+            job.recordReminders();
+        } finally {
+            stopFailing();
+        }
+        // a marca da escola A saiu com o rollback; a da escola B ficou
+        assertThat(jobRuns()).containsExactly(schoolB + " 2026-09-18");
+        markAllSent();
+
+        CLOCK.advance(Duration.ofHours(1));
+        job.recordReminders();
+
+        assertThat(tutorLinkRows()).extracting(row -> row.get("tutor_id") + " " + row.get("status"))
+                .containsExactlyInAnyOrder(marta + " SENT", rita + " PENDING", paulo + " PENDING");
+        assertThat(jobRuns()).containsExactlyInAnyOrder(schoolA + " 2026-09-18", schoolB + " 2026-09-18");
+    }
+
+    @Test
+    void remindersAreRecordedAgainTheNextWeek() {
+        insertRegistry(schoolA, anaInternship, MONDAY, "SUBMITTED");
+        job.recordReminders();
+        markAllSent();
+
+        // segunda-feira as 0h30 em Lisboa, que em UTC ainda e domingo: a semana e a de Lisboa
+        CLOCK.set(Instant.parse("2026-09-20T23:30:00Z"));
+        job.recordReminders();
+
+        assertThat(tutorLinkRows()).extracting(row -> row.get("tutor_id") + " " + row.get("status"))
+                .containsExactly(rita + " SENT", rita + " PENDING");
+        // a escola B, sem registos SUBMITTED, tambem fica tratada em cada semana, com zero lembretes
+        assertThat(jobRuns()).containsExactlyInAnyOrder(schoolA + " 2026-09-18", schoolA + " 2026-09-25",
+                schoolB + " 2026-09-18", schoolB + " 2026-09-25");
+    }
+
+    // um erro na base de dados ao gravar a linha deste tutor, para a escola dele falhar a meio da transacao
+    private void failOutboxInsertsFor(long tutorId) {
+        jdbcTemplate.execute("""
+                CREATE FUNCTION fail_for_tutor() RETURNS TRIGGER AS $$
+                BEGIN
+                    IF (NEW.payload ->> 'tutorId')::BIGINT = %d THEN
+                        RAISE EXCEPTION 'falha da escola A (teste)';
+                    END IF;
+                    RETURN NEW;
+                END $$ LANGUAGE plpgsql
+                """.formatted(tutorId));
+        jdbcTemplate.execute("CREATE TRIGGER fail_for_tutor BEFORE INSERT ON outbox_message "
+                + "FOR EACH ROW EXECUTE FUNCTION fail_for_tutor()");
+    }
+
+    private void stopFailing() {
+        jdbcTemplate.execute("DROP TRIGGER fail_for_tutor ON outbox_message");
+        jdbcTemplate.execute("DROP FUNCTION fail_for_tutor()");
+    }
+
+    private void markAllSent() {
+        jdbcTemplate.update("UPDATE outbox_message SET status = 'SENT', sent_at = created_at WHERE status = 'PENDING'");
+    }
+
+    private List<String> jobRuns() {
+        return jdbcTemplate.queryForList(
+                "SELECT tenant_id || ' ' || period_start FROM job_run WHERE job = 'REMINDERS' ORDER BY tenant_id, period_start",
+                String.class);
     }
 
     private long internship(long tenantId, String name, String email, long supervisorId, long tutorId, long companyId) {
