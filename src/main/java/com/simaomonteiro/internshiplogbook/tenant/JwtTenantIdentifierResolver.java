@@ -2,6 +2,7 @@ package com.simaomonteiro.internshiplogbook.tenant;
 
 import com.simaomonteiro.internshiplogbook.security.TokenClaims;
 import java.util.Map;
+import java.util.Optional;
 import org.hibernate.cfg.MultiTenancySettings;
 import org.hibernate.context.spi.CurrentTenantIdentifierResolver;
 import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer;
@@ -15,6 +16,10 @@ class JwtTenantIdentifierResolver implements CurrentTenantIdentifierResolver<Lon
 
     @Override
     public Long resolveCurrentTenantIdentifier() {
+        Optional<Long> jobTenant = TenantScope.current();
+        if (jobTenant.isPresent()) {
+            return jobTenant.get();
+        }
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication instanceof JwtAuthenticationToken token
                 && token.getToken().getClaim(TokenClaims.TENANT_ID) instanceof Number tenantId) {

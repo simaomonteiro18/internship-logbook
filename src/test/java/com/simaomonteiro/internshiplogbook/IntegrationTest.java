@@ -1,6 +1,7 @@
 package com.simaomonteiro.internshiplogbook;
 
-import com.simaomonteiro.internshiplogbook.auth.TutorLinkDelivery;
+import com.simaomonteiro.internshiplogbook.outbox.EmailSender;
+import com.simaomonteiro.internshiplogbook.outbox.OutgoingEmail;
 import com.simaomonteiro.internshiplogbook.security.TokenClaims;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -14,6 +15,8 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.AfterEach;
@@ -54,6 +57,8 @@ public abstract class IntegrationTest {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("jwt.secret", () -> JWT_SECRET);
+        // os testes chamam o job do outbox diretamente; agendado, corria a meio de um teste
+        registry.add("outbox.cron", () -> "-");
     }
 
     @Value("${local.server.port}")
@@ -76,13 +81,13 @@ public abstract class IntegrationTest {
         return CLOCK;
     }
 
-    static final RecordingTutorLinkDelivery DELIVERIES = new RecordingTutorLinkDelivery();
+    static final RecordingEmailSender EMAILS = new RecordingEmailSender();
 
-    @TestBean(methodName = "testTutorLinkDelivery")
-    TutorLinkDelivery tutorLinkDelivery;
+    @TestBean(methodName = "testEmailSender")
+    EmailSender emailSender;
 
-    static TutorLinkDelivery testTutorLinkDelivery() {
-        return DELIVERIES;
+    static EmailSender testEmailSender() {
+        return EMAILS;
     }
 
     @BeforeEach
@@ -91,14 +96,14 @@ public abstract class IntegrationTest {
     }
 
     @BeforeEach
-    void clearDeliveries() {
-        DELIVERIES.clear();
+    void clearEmails() {
+        EMAILS.clear();
     }
 
     @BeforeEach
     void cleanDatabase() {
         jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor, refresh_token, company, company_tutor, internship, "
-                + "tutor_link, hour_registry RESTART IDENTITY CASCADE");
+                + "tutor_link, hour_registry, outbox_message RESTART IDENTITY CASCADE");
     }
 
     @AfterEach
@@ -190,6 +195,17 @@ public abstract class IntegrationTest {
                 Long.class, tenantId, tutorId, sha256Hex(UUID.randomUUID().toString()),
                 CLOCK.instant().plus(Duration.ofDays(7)).atOffset(ZoneOffset.UTC),
                 CLOCK.instant().atOffset(ZoneOffset.UTC));
+    }
+
+    private static final Pattern LINK_TOKEN = Pattern.compile("/validar#token=([A-Za-z0-9_-]{43})\\s");
+
+    // o token do link do tutor, tirado do email como o tutor o tira ao clicar
+    protected static String tokenIn(OutgoingEmail email) {
+        Matcher matcher = LINK_TOKEN.matcher(email.body());
+        if (!matcher.find()) {
+            throw new AssertionError("O email nao tem um link do tutor: " + email.subject());
+        }
+        return matcher.group(1);
     }
 
     protected static String sha256Hex(String value) {
