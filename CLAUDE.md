@@ -137,7 +137,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - apagar um DRAFT devolve 204 e o registo desaparece; apagar um registo SUBMITTED, APPROVED, REJECTED ou REVERSED devolve 409;
      - um estagiario que pede o estagio ou um registo de outro estagiario recebe 404;
      - isolamento: um estagiario da escola A nao chega a dados da escola B.
-4. **Acesso do tutor por link** (decisoes 1 e 4 do design doc)
+4. **Acesso do tutor por link** (decisoes 1 e 4 do design doc) - feito
    - Sem dependencias novas.
    - Migracao `V5`:
      - `tutor_link` (id, tenant_id, tutor_id, token_hash SHA-256 em hex UNIQUE com CHECK do formato, expires_at, revoked_at, created_at), com UNIQUE (tenant_id, id) e FK composta (tenant_id, tutor_id) para company_tutor;
@@ -166,7 +166,36 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - um tutor nao chega aos estagios nem aos registos de outro tutor da mesma escola (404) nem de outra escola;
      - um JWT de INTERN ou SUPERVISOR em `/api/tutor/**` da 403, e um JWT de TUTOR nos endpoints do estagiario tambem da 403;
      - a tabela tutor_link nunca contem o token em claro, e o token nao aparece nos logs.
-5. **Outbox e lembretes**: `OutboxMessage`, job `@Scheduled`, tentativas e FAILED, lembretes escola a escola.
+5. **Outbox e emails** (decisoes 1, 4 e 5 do design doc)
+   - Dependencia nova: `spring-boot-starter-mail`. Pergunta antes de acrescentar qualquer outra.
+   - `docker-compose.yml`: servico `mailpit` (SMTP na porta 1025, pagina web na 8025). A configuracao SMTP vem de variaveis de ambiente, com valores por omissao para o Mailpit local.
+   - Migracao `V6`: tabela `outbox_message` (id UUID, tenant_id FK para school, type, payload JSONB so com ids e textos que nao sao segredo, status PENDING/SENT/FAILED, attempts, next_attempt_at, last_error, created_at, sent_at).
+     - Tipos: TUTOR_LINK, REGISTRY_REJECTED e REGISTRY_REVERSED.
+     - O destinatario e lido no momento do envio a partir dos ids, para um email alterado entretanto estar sempre certo.
+     - A linha nunca guarda um token: a TUTOR_LINK guarda so o id do tutor, e o link e criado no momento do envio.
+   - Rejeitar e reverter (passo 4) gravam, na mesma transacao, uma linha REGISTRY_REJECTED ou REGISTRY_REVERSED para o estagiario, com o motivo e o dia.
+   - `POST /api/auth/tutor/new-link` passa a gravar uma linha TUTOR_LINK em vez de criar o link na hora. Os 15 minutos contam a partir da ultima linha TUTOR_LINK desse tutor, e nao se grava outra se ja houver uma PENDING. A resposta continua a ser sempre 202 com o mesmo corpo. Saem o `TutorLinkDelivery` e o `UnavailableTutorLinkDelivery`.
+   - Job do outbox (`@Scheduled`, a cada minuto):
+     - reserva ate 50 linhas PENDING com next_attempt_at ja passado, com FOR UPDATE SKIP LOCKED, numa classe do pacote `crosstenant` (a quarta consulta que atravessa escolas). A mesma instrucao adia 15 minutos o next_attempt_at das linhas reservadas e faz commit logo: o envio corre fora da transacao, e outra instancia so volta a pegar nessas linhas se esta cair a meio;
+     - cada linha e tratada com a escola dela;
+     - TUTOR_LINK: cria o link numa transacao (revoga os anteriores e grava o hash), e so depois do commit envia o email, com o link no fragmento: `{APP_BASE_URL}/validar#token=...`;
+     - depois do envio, a linha passa a SENT;
+     - uma falha soma uma tentativa e adia a seguinte (1 min, 5 min, 30 min, 2 h, 6 h). Sao 6 tentativas, a primeira e cinco novas: a 6.a falha passa a linha a FAILED e deixa um aviso no log;
+     - um try/catch por linha, para uma falha nao parar as outras;
+     - o token nunca e gravado nem escrito no log.
+   - Interface `EmailSender` e `SmtpEmailSender`: Message-ID `outbox-{id}@internship-logbook`, textos dos emails em portugues europeu.
+   - A hora vem do `Clock`.
+   - Criterios de aceitacao:
+     - rejeitar e reverter gravam a linha do outbox na mesma transacao: se a transacao falhar, nao fica linha nenhuma;
+     - uma linha TUTOR_LINK gera um email com um link que abre sessao (`POST /api/auth/tutor/session`), e o link anterior deixa de abrir;
+     - a tabela `outbox_message` nunca contem o token, nem antes nem depois do envio;
+     - uma falha no envio adia a linha (com o MutableClock), e a 6.a falha passa a linha a FAILED;
+     - duas execucoes do job em simultaneo nunca enviam a mesma linha duas vezes;
+     - uma linha que falha nao impede o envio das outras;
+     - o new-link grava uma linha TUTOR_LINK, nao grava outra dentro de 15 minutos nem com uma ja PENDING, e responde sempre 202 com o mesmo corpo;
+     - o `SmtpEmailSender` entrega no Mailpit (com Testcontainers, GenericContainer) um email com o Message-ID certo.
+
+   5.1. **Lembretes e limpeza**: lembretes semanais escola a escola, limpeza dos refresh tokens expirados (passo 2.1).
 6. **Texto, PDF e S3**: jsoup, template Thymeleaf com OpenHTMLtoPDF, upload antes da linha, limpeza de orfaos. MinIO em local.
 
-Os passos 5 e 6 so se detalham quando chegar a vez deles.
+Os passos 5.1 e 6 so se detalham quando chegar a vez deles.

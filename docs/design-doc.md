@@ -165,11 +165,13 @@ erDiagram
     timestamp delivered_at
   }
   OutboxMessage {
-    bigint id PK "chave de idempotencia"
+    uuid id PK "vai no Message-ID"
     string type
-    text payload
-    string status
+    jsonb payload "so ids e textos que nao sao segredo"
+    string status "PENDING, SENT ou FAILED"
     int attempts
+    timestamp next_attempt_at
+    string last_error
     timestamp created_at
     timestamp sent_at
   }
@@ -289,7 +291,9 @@ O registo guarda quem o aprovou ou rejeitou e quando (validated_by e validated_a
 
 **Decisão:** Link por email com um token aleatório, trocado por uma sessão curta. Na base de dados guarda-se o hash SHA-256 do token, nunca o token em si.
 
-O link vale 7 dias. Ao abrir, é trocado (POST /api/auth/tutor/session) por um access token JWT de 30 minutos, com role TUTOR, sub (o id do tutor), tenant_id (da linha do TutorLink) e link_id, sem refresh token. Em cada pedido do tutor confirma-se na base de dados que o link do JWT não foi revogado. Aprovar, rejeitar e reverter são um registo de cada vez. Emitir um link novo revoga os links anteriores desse tutor. A entrega do link é uma interface (TutorLinkDelivery); a implementação por email chega com o outbox (decisão 5).
+O link vale 7 dias. Ao abrir, é trocado (POST /api/auth/tutor/session) por um access token JWT de 30 minutos, com role TUTOR, sub (o id do tutor), tenant_id (da linha do TutorLink) e link_id, sem refresh token. Em cada pedido do tutor confirma-se na base de dados que o link do JWT não foi revogado. Aprovar, rejeitar e reverter são um registo de cada vez. Emitir um link novo revoga os links anteriores desse tutor. O link chega por email, através do outbox (decisão 5).
+
+O token vai no fragmento do URL ({APP_BASE_URL}/validar#token=...), e não num parâmetro: o browser não envia o fragmento ao servidor, por isso o token não chega a nenhum log, nem da aplicação nem de proxies pelo caminho. A página lê o fragmento e troca o token pela sessão num POST. O pedido de link novo (POST /api/auth/tutor/new-link) também passa pelo outbox: grava uma linha e o link só é criado quando o email é enviado.
 
 **Porquê:** O tutor acompanha o estagiário durante pouco tempo e muda todos os anos, por isso não justifica criar uma conta. Pedir-lhe para se registar e lembrar-se de uma palavra-passe faz com que acabe por não validar as horas. O acesso por link é limitado de cinco formas:
 
@@ -325,7 +329,17 @@ O link vale 7 dias. Ao abrir, é trocado (POST /api/auth/tutor/session) por um a
 
 ## 5. Envio de emails (padrão outbox)
 
-**Decisão:** O email é gravado numa linha da tabela OutboxMessage, na mesma transação da mudança de estado, e um job @Scheduled lê as linhas PENDING e envia os emails correspondentes. O id da linha serve de chave de idempotência no fornecedor de email.
+**Decisão:** O email é gravado numa linha da tabela OutboxMessage, na mesma transação da mudança de estado, e um job @Scheduled lê as linhas PENDING e envia os emails correspondentes.
+
+- A linha nunca guarda um token. Guarda só ids e textos que não são segredo, como o motivo de uma rejeição. Para o link do tutor guarda só o id do tutor, e o link é criado no momento do envio. O destinatário também é lido no envio, a partir dos ids, para um email alterado entretanto estar sempre certo.
+
+- O envio é feito por SMTP, atrás de uma interface (EmailSender). Em local, o SMTP é o Mailpit, que guarda os emails e os mostra numa página web.
+
+- O SMTP não tem chave de idempotência. O id da linha vai no Message-ID do email (outbox-{id}@internship-logbook), para um duplicado poder ser reconhecido, mas um reenvio raro pode chegar duplicado.
+
+- Várias instâncias podem correr o job, porque as linhas são reservadas com FOR UPDATE SKIP LOCKED: duas execuções em simultâneo nunca pegam na mesma linha. A reserva adia 15 minutos a tentativa seguinte e faz commit logo, e o email é enviado fora da transação. Se a instância cair a meio, as linhas voltam a ser enviadas ao fim desses 15 minutos.
+
+- Uma falha adia a tentativa seguinte (1 min, 5 min, 30 min, 2 h e 6 h). À sexta falha, a linha passa a FAILED.
 
 **Porquê:** Se enviássemos dentro do @Transactional haveria 3 problemas:
 
@@ -351,9 +365,13 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - Atraso: o email sai quando o job correr e não quando a rejeição é lançada no sistema.
 
-- Possibilidade de emails duplicados se a aplicação reiniciar entre o envio e a marcação como enviado. É aceitável para emails de aviso, e a chave de idempotência evita o duplicado do lado do fornecedor.
+- Possibilidade de emails duplicados se a aplicação reiniciar entre o envio e a marcação como enviado. É aceitável para emails de aviso. O SMTP não tem chave de idempotência, por isso o duplicado chega mesmo, com o mesmo Message-ID.
 
-- Possibilidade de falhas silenciosas: a coluna attempts conta as tentativas e, ao fim de N, a linha passa a FAILED e o email não chega. É preciso um sítio onde as linhas FAILED apareçam e alguém que as acompanhe.
+- Possibilidade de falhas silenciosas: a coluna attempts conta as tentativas e, ao fim de seis, a linha passa a FAILED e o email não chega. É preciso um sítio onde as linhas FAILED apareçam e alguém que as acompanhe.
+
+- Link do tutor: se o envio falhar depois de o link ser criado, os links anteriores já foram revogados, e o tutor fica sem link válido até à tentativa seguinte.
+
+- O job do outbox é a quarta consulta que atravessa escolas (depois das do login, do refresh token e do link do tutor, decisões 4 e 11): corre sem JWT e reserva linhas de todas as escolas. Fica no mesmo pacote das outras três. Cada linha é depois tratada com a escola dela, por isso o resto do envio passa pelo filtro do Hibernate.
 
 ## 6. Geração do caderno em PDF
 
@@ -557,7 +575,7 @@ O login devolve também um refresh token, num cookie HttpOnly, Secure, SameSite=
 
 - A pesquisa do refresh token é a segunda consulta que atravessa escolas, com os mesmos riscos da pesquisa do login: fica fora do filtro do Hibernate e tem de ser revista à mão.
 
-- A tabela refresh_token cresce a cada refresh. A limpeza dos tokens expirados é um job agendado (passo 5); até lá, as linhas acumulam-se.
+- A tabela refresh_token cresce a cada refresh. A limpeza dos tokens expirados é um job agendado (passo 5.1); até lá, as linhas acumulam-se.
 
 - A hora vem de um Clock injetado, e não de Instant.now(), para os testes poderem avançar 7 ou 30 dias. Código novo que calcule validades tem de usar o mesmo Clock.
 
@@ -565,7 +583,7 @@ O login devolve também um refresh token, num cookie HttpOnly, Secure, SameSite=
 
 - Os repositórios do Spring Data são criados no primeiro uso (bootstrap-mode lazy), e não no arranque. Ao criar um repositório, o Spring Data abre uma sessão para procurar as consultas de cada método; o @TenantId falha fechado, e no arranque ainda não há escola na sessão, por isso a aplicação não arrancava. O custo é que um erro numa consulta (um nome de método errado, por exemplo) só aparece quando o repositório é usado pela primeira vez, e não no arranque. São os testes de integração, que usam todos os métodos dos repositórios, que o apanham no CI.
 
-- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login, do refresh token e do link do tutor (decisão 4) são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
+- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login, do refresh token e do link do tutor (decisão 4) e a reserva do job do outbox (decisão 5) são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
 
 - Todas as formas de gravar ou procurar um email têm de passar pela normalização. Uma gravação que a esqueça é recusada pelo CHECK; uma pesquisa que a esqueça não encontra o email, e não há erro que avise.
 
