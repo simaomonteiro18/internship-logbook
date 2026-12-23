@@ -166,7 +166,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - um tutor nao chega aos estagios nem aos registos de outro tutor da mesma escola (404) nem de outra escola;
      - um JWT de INTERN ou SUPERVISOR em `/api/tutor/**` da 403, e um JWT de TUTOR nos endpoints do estagiario tambem da 403;
      - a tabela tutor_link nunca contem o token em claro, e o token nao aparece nos logs.
-5. **Outbox e emails** (decisoes 1, 4 e 5 do design doc)
+5. **Outbox e emails** (decisoes 1, 4 e 5 do design doc) - feito
    - Dependencia nova: `spring-boot-starter-mail`. Pergunta antes de acrescentar qualquer outra.
    - `docker-compose.yml`: servico `mailpit` (SMTP na porta 1025, pagina web na 8025). A configuracao SMTP vem de variaveis de ambiente, com valores por omissao para o Mailpit local.
    - Migracao `V6`: tabela `outbox_message` (id UUID, tenant_id FK para school, type, payload JSONB so com ids e textos que nao sao segredo, status PENDING/SENT/FAILED, attempts, next_attempt_at, last_error, created_at, sent_at).
@@ -195,7 +195,26 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - o new-link grava uma linha TUTOR_LINK, nao grava outra dentro de 15 minutos nem com uma ja PENDING, e responde sempre 202 com o mesmo corpo;
      - o `SmtpEmailSender` entrega no Mailpit (com Testcontainers, GenericContainer) um email com o Message-ID certo.
 
-   5.1. **Lembretes e limpeza**: lembretes semanais escola a escola, limpeza dos refresh tokens expirados (passo 2.1).
+   5.1. **Lembretes e limpeza** (decisoes 1, 5 e 11 do design doc)
+   - Sem dependencias novas.
+   - Job dos lembretes (`@Scheduled` as sextas as 16h, hora de Lisboa; cron configuravel, desligado nos testes, que chamam o job diretamente):
+     - so corre se obtiver `pg_try_advisory_lock` com uma chave fixa; se nao obtiver, termina sem fazer nada e regista-o no log;
+     - percorre as escolas, uma a uma, com o `TenantScope`, uma transacao e um try/catch por escola, para uma escola com erro nao parar as outras;
+     - em cada escola, grava uma linha TUTOR_LINK no outbox para cada tutor com pelo menos um registo SUBMITTED, exceto se esse tutor ja tiver uma TUTOR_LINK PENDING;
+     - no fim, regista no log quantos lembretes gravou em cada escola.
+   - Job da limpeza (`@Scheduled` todos os dias as 3h, hora de Lisboa; cron configuravel, desligado nos testes), com outra chave de `pg_try_advisory_lock`:
+     - apaga os refresh tokens expirados ha mais de um dia;
+     - apaga as linhas do outbox SENT enviadas ha mais de 30 dias; as FAILED ficam;
+     - nunca apaga links do tutor, porque os registos validados apontam para eles (validated_via_link_id);
+     - corre com JdbcTemplate, numa classe do pacote `crosstenant` (a quinta consulta que atravessa escolas), e regista no log quantas linhas apagou de cada tabela.
+   - A hora vem do `Clock`.
+   - Criterios de aceitacao:
+     - o lembrete grava uma linha TUTOR_LINK para um tutor com registos SUBMITTED, e nenhuma para um tutor sem registos SUBMITTED;
+     - um tutor que ja tem uma TUTOR_LINK PENDING nao recebe outra;
+     - com o advisory lock ja ocupado por outra ligacao, o job termina sem gravar nada;
+     - uma escola com erro nao impede os lembretes das outras;
+     - cada linha gravada fica com o tenant_id da escola do tutor;
+     - a limpeza apaga os refresh tokens expirados ha mais de um dia e mantem os outros; apaga as linhas SENT com mais de 30 dias e mantem as mais recentes e todas as FAILED; nao toca nos links do tutor.
 6. **Texto, PDF e S3**: jsoup, template Thymeleaf com OpenHTMLtoPDF, upload antes da linha, limpeza de orfaos. MinIO em local.
 
-Os passos 5.1 e 6 so se detalham quando chegar a vez deles.
+O passo 6 so se detalha quando chegar a vez dele.
