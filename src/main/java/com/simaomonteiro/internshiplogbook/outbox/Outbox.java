@@ -54,6 +54,25 @@ public class Outbox {
                 Boolean.class, tenantId, tutorId, utc(since)));
     }
 
+    // o lembrete semanal (decisao 5). Bloqueia o tutor como o pedido de link novo (TutorLinkService), por isso os dois
+    // nunca deixam duas linhas PENDING do mesmo tutor. Tem de correr numa transacao, que guarda o bloqueio ate ao fim
+    public boolean tutorLinkUnlessPending(long tenantId, long tutorId) {
+        jdbcTemplate.queryForList("SELECT id FROM company_tutor WHERE tenant_id = ? AND id = ? FOR UPDATE",
+                Long.class, tenantId, tutorId);
+        boolean pending = Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                        SELECT EXISTS (
+                            SELECT 1 FROM outbox_message
+                            WHERE tenant_id = ? AND type = 'TUTOR_LINK' AND (payload ->> 'tutorId')::BIGINT = ?
+                              AND status = 'PENDING')
+                        """,
+                Boolean.class, tenantId, tutorId));
+        if (pending) {
+            return false;
+        }
+        tutorLink(tenantId, tutorId);
+        return true;
+    }
+
     private UUID enqueue(long tenantId, OutboxMessageType type, Object payload) {
         UUID id = UUID.randomUUID();
         Instant now = clock.instant();

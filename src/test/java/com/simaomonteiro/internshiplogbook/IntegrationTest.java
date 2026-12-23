@@ -57,8 +57,10 @@ public abstract class IntegrationTest {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("jwt.secret", () -> JWT_SECRET);
-        // os testes chamam o job do outbox diretamente; agendado, corria a meio de um teste
+        // os testes chamam os jobs diretamente; agendados, corriam a meio de um teste
         registry.add("outbox.cron", () -> "-");
+        registry.add("reminders.cron", () -> "-");
+        registry.add("cleanup.cron", () -> "-");
     }
 
     @Value("${local.server.port}")
@@ -103,7 +105,7 @@ public abstract class IntegrationTest {
     @BeforeEach
     void cleanDatabase() {
         jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor, refresh_token, company, company_tutor, internship, "
-                + "tutor_link, hour_registry, outbox_message RESTART IDENTITY CASCADE");
+                + "tutor_link, hour_registry, outbox_message, job_run RESTART IDENTITY CASCADE");
     }
 
     @AfterEach

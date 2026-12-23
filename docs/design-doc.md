@@ -175,6 +175,11 @@ erDiagram
     timestamp created_at
     timestamp sent_at
   }
+  JobRun {
+    string job "UK com period_start e tenant_id"
+    date period_start
+    timestamp completed_at
+  }
 ```
 
 - Todas as tabelas, exceto School, têm tenant_id (decisão 1). A coluna foi omitida no diagrama para o simplificar.
@@ -185,7 +190,7 @@ erDiagram
 
 - NotebookFinalSection guarda a caracterização da empresa e a autoavaliação, escritas uma vez no fim do estágio (uma linha por estágio, internship_id único). Ficou numa tabela própria e não em colunas do Internship porque o Internship é criado pela escola e quase não muda, enquanto este texto é do estagiário e é editado até à entrega. Não ficou na Evaluation porque essa tabela guarda notas dadas pelos avaliadores, e a caracterização da empresa não é uma avaliação.
 
-- OutboxMessage é uma tabela técnica, sem relações com o resto do modelo (decisão 5).
+- OutboxMessage e JobRun são tabelas técnicas, sem relações com o resto do modelo (decisão 5).
 
 # Decisões principais
 
@@ -341,6 +346,18 @@ O token vai no fragmento do URL ({APP_BASE_URL}/validar#token=...), e não num p
 
 - Uma falha adia a tentativa seguinte (1 min, 5 min, 30 min, 2 h e 6 h). À sexta falha, a linha passa a FAILED.
 
+- Lembretes semanais: às sextas-feiras às 16h, hora de Lisboa, um job grava uma linha TUTOR_LINK para cada tutor com registos SUBMITTED, para que valide a semana que terminou. Um tutor sem registos SUBMITTED não recebe nada, e um tutor que já tenha uma TUTOR_LINK PENDING não recebe outra. O job percorre as escolas uma a uma, com uma transação e um try/catch por escola (decisão 1).
+
+- Cada escola só recebe lembretes uma vez por semana, e é a base de dados que o garante: a tabela job_run (job, period_start, tenant_id, completed_at) tem UNIQUE (job, period_start, tenant_id), e o period_start dos lembretes é a sexta-feira da semana, em Lisboa. Na transação de cada escola, o primeiro passo é gravar a marca com INSERT … ON CONFLICT DO NOTHING; se não gravar nenhuma linha, a escola já foi tratada nessa semana e o job passa à seguinte.
+
+- A marca fica na transação de cada escola, junto das linhas do outbox: ou ficam as duas, ou nenhuma. Se a escola falhar, o rollback desfaz a marca e os lembretes, e a execução seguinte volta a tentar essa escola sem repetir as que já foram tratadas. Uma marca gravada antes, numa transação à parte, deixaria a escola sem lembretes nessa semana quando os lembretes falhassem; gravada depois, deixaria repetir os lembretes se a instância caísse entre os dois commits.
+
+- Limpeza: todos os dias às 3h, hora de Lisboa, um job apaga os refresh tokens expirados há mais de um dia (decisão 11) e as linhas SENT enviadas há mais de 30 dias. As linhas FAILED ficam, para alguém as poder acompanhar. Os links do tutor nunca são apagados: cada registo validado aponta para o link usado (validated_via_link_id), e é isso que permite saber que validações vieram de um link revogado por abuso (decisão 4).
+
+- Os jobs dos lembretes e da limpeza começam por pedir um pg_try_advisory_lock, cada um com a sua chave fixa, para que várias instâncias nunca corram o mesmo job ao mesmo tempo. A instância que não obtém o lock termina sem fazer nada e regista-o no log. O lock pertence à ligação à base de dados: se a instância cair a meio, a ligação fecha e o PostgreSQL liberta-o. O lock só impede execuções em simultâneo: uma instância que o peça depois de a outra acabar obtém-no. É o job_run que impede os lembretes de se repetirem numa execução seguida.
+
+- A limpeza não usa o job_run: apagar linhas expiradas é idempotente, e uma segunda execução seguida não encontra nada para apagar.
+
 **Porquê:** Se enviássemos dentro do @Transactional haveria 3 problemas:
 
 - Uma exceção no email levaria a um rollback, e a rejeição dada pelo tutor da empresa perdia-se.
@@ -372,6 +389,14 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 - Link do tutor: se o envio falhar depois de o link ser criado, os links anteriores já foram revogados, e o tutor fica sem link válido até à tentativa seguinte.
 
 - O job do outbox é a quarta consulta que atravessa escolas (depois das do login, do refresh token e do link do tutor, decisões 4 e 11): corre sem JWT e reserva linhas de todas as escolas. Fica no mesmo pacote das outras três. Cada linha é depois tratada com a escola dela, por isso o resto do envio passa pelo filtro do Hibernate.
+
+- Um registo submetido depois das 16h de sexta só entra no lembrete da semana seguinte.
+
+- A limpeza é a quinta consulta que atravessa escolas: corre sem JWT e apaga linhas de todas as escolas. Fica no mesmo pacote das outras quatro e tem de ser revista à mão.
+
+- A tabela TutorLink nunca encolhe: como os links não se apagam, cresce com cada link emitido, pelo menos um por tutor e por semana com registos SUBMITTED.
+
+- Se uma escola falhar em todas as execuções de uma semana, os tutores dessa escola ficam sem lembrete nessa semana: o job só volta a correr na sexta-feira seguinte, ou quando alguém o correr à mão.
 
 ## 6. Geração do caderno em PDF
 
@@ -575,7 +600,7 @@ O login devolve também um refresh token, num cookie HttpOnly, Secure, SameSite=
 
 - A pesquisa do refresh token é a segunda consulta que atravessa escolas, com os mesmos riscos da pesquisa do login: fica fora do filtro do Hibernate e tem de ser revista à mão.
 
-- A tabela refresh_token cresce a cada refresh. A limpeza dos tokens expirados é um job agendado (passo 5.1); até lá, as linhas acumulam-se.
+- A tabela refresh_token cresce a cada refresh. Um job diário apaga os tokens expirados há mais de um dia (decisão 5).
 
 - A hora vem de um Clock injetado, e não de Instant.now(), para os testes poderem avançar 7 ou 30 dias. Código novo que calcule validades tem de usar o mesmo Clock.
 
@@ -583,7 +608,7 @@ O login devolve também um refresh token, num cookie HttpOnly, Secure, SameSite=
 
 - Os repositórios do Spring Data são criados no primeiro uso (bootstrap-mode lazy), e não no arranque. Ao criar um repositório, o Spring Data abre uma sessão para procurar as consultas de cada método; o @TenantId falha fechado, e no arranque ainda não há escola na sessão, por isso a aplicação não arrancava. O custo é que um erro numa consulta (um nome de método errado, por exemplo) só aparece quando o repositório é usado pela primeira vez, e não no arranque. São os testes de integração, que usam todos os métodos dos repositórios, que o apanham no CI.
 
-- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login, do refresh token e do link do tutor (decisão 4) e a reserva do job do outbox (decisão 5) são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
+- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login, do refresh token e do link do tutor (decisão 4) e a reserva do job do outbox e a limpeza (decisão 5) são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
 
 - Todas as formas de gravar ou procurar um email têm de passar pela normalização. Uma gravação que a esqueça é recusada pelo CHECK; uma pesquisa que a esqueça não encontra o email, e não há erro que avise.
 
