@@ -12,8 +12,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class TutorLinkLookup {
 
-    public record FoundTutorLink(long id, long tenantId, long tutorId, String tutorEmail, Instant expiresAt,
-                                 Instant revokedAt) {
+    public record FoundTutorLink(long id, long tenantId, long tutorId, Instant expiresAt, Instant revokedAt) {
 
         public boolean isUsableAt(Instant now) {
             return revokedAt == null && now.isBefore(expiresAt);
@@ -26,19 +25,16 @@ public class TutorLinkLookup {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    // o join usa a FK composta, por isso o email e sempre o do tutor da mesma escola do link
     public Optional<FoundTutorLink> findByTokenHash(String tokenHash) {
         return jdbcTemplate.query("""
-                        SELECT l.id, l.tenant_id, l.tutor_id, t.email, l.expires_at, l.revoked_at
-                        FROM tutor_link l
-                        JOIN company_tutor t ON t.tenant_id = l.tenant_id AND t.id = l.tutor_id
-                        WHERE l.token_hash = ?
+                        SELECT id, tenant_id, tutor_id, expires_at, revoked_at
+                        FROM tutor_link
+                        WHERE token_hash = ?
                         """,
                         (rs, rowNum) -> new FoundTutorLink(
                                 rs.getLong("id"),
                                 rs.getLong("tenant_id"),
                                 rs.getLong("tutor_id"),
-                                rs.getString("email"),
                                 instant(rs, "expires_at"),
                                 instant(rs, "revoked_at")),
                         tokenHash)

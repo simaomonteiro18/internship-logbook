@@ -2,7 +2,7 @@ package com.simaomonteiro.internshiplogbook.auth;
 
 import java.time.Instant;
 
-// o que a entrega precisa para mandar o link ao tutor; o token e o unico sitio onde o link existe em claro
+// o link acabado de criar, para o job do outbox o enviar; o token e o unico sitio onde o link existe em claro
 public record IssuedTutorLink(long tenantId, long tutorId, long linkId, String email, String token, Instant expiresAt) {
 
     @Override

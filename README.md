@@ -7,13 +7,13 @@ O design está em [`docs/design-doc.md`](docs/design-doc.md) (versão PDF em [`d
 ## Requisitos
 
 - Java 25
-- Docker (para o PostgreSQL local e para os testes com Testcontainers)
+- Docker (para o PostgreSQL e o Mailpit locais e para os testes com Testcontainers)
 
 O Maven vem com o projeto (`./mvnw`).
 
 ## Arrancar
 
-As credenciais da base de dados e o segredo dos tokens vêm de variáveis de ambiente:
+As credenciais da base de dados, o segredo dos tokens e a configuração do email vêm de variáveis de ambiente:
 
 | Variável      | Obrigatória | Valor por omissão                                     |
 |---------------|-------------|-------------------------------------------------------|
@@ -21,6 +21,11 @@ As credenciais da base de dados e o segredo dos tokens vêm de variáveis de amb
 | `JWT_SECRET`  | sim         |                                                       |
 | `DB_USERNAME` | não         | `internship_logbook`                                  |
 | `DB_URL`      | não         | `jdbc:postgresql://localhost:5432/internship_logbook` |
+| `APP_BASE_URL` | não        | `http://localhost:8080` (início dos links enviados por email) |
+| `MAIL_FROM`   | não         | `nao-responder@internship-logbook.local`              |
+| `SMTP_HOST`, `SMTP_PORT` | não | `localhost`, `1025` (o Mailpit do `docker-compose.yml`) |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | não | vazias                                  |
+| `SMTP_AUTH`, `SMTP_STARTTLS` | não | `false`                                       |
 
 O `JWT_SECRET` assina os tokens de login e tem de ter pelo menos 32 bytes. Se faltar ou for mais curto, a aplicação não arranca.
 
@@ -31,7 +36,7 @@ docker compose up -d
 ./mvnw spring-boot:run
 ```
 
-As migrações Flyway correm no arranque. Para confirmar que a aplicação está de pé:
+As migrações Flyway correm no arranque. Os emails saem pelo outbox, a cada minuto; em local ficam no Mailpit, em http://localhost:8025. Para confirmar que a aplicação está de pé:
 
 ```bash
 curl http://localhost:8080/actuator/health
@@ -43,4 +48,4 @@ curl http://localhost:8080/actuator/health
 ./mvnw verify
 ```
 
-Os testes de integração (`*IT`) arrancam um PostgreSQL 16 com Testcontainers, por isso o Docker tem de estar a correr. O CI corre o mesmo comando em cada pull request.
+Os testes de integração (`*IT`) arrancam um PostgreSQL 16 (e o Mailpit, no teste do SMTP) com Testcontainers, por isso o Docker tem de estar a correr. O CI corre o mesmo comando em cada pull request.

@@ -142,6 +142,11 @@ class TutorApiIT extends IntegrationTest {
                 .containsEntry("reversed_by", rita)
                 .containsEntry("reversal_reason", "As horas eram de terça-feira.");
         assertThat(summary(ana).approvedMinutes()).isZero();
+
+        // a rejeicao e a reversao deixam o aviso ao estagiario no outbox; a aprovacao nao avisa ninguem
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT type || ' ' || (payload ->> 'registryId') FROM outbox_message ORDER BY created_at, type", String.class))
+                .containsExactly("REGISTRY_REJECTED " + second, "REGISTRY_REVERSED " + first);
     }
 
     @Test
@@ -236,8 +241,7 @@ class TutorApiIT extends IntegrationTest {
     }
 
     private IssuedTutorLink issue(long tenantId, long tutorId) {
-        tutorLinkService.issue(asTenant(tenantId, () -> tutors.findById(tutorId).orElseThrow()));
-        return DELIVERIES.deliveredTo(tutorId).getLast();
+        return tutorLinkService.issue(asTenant(tenantId, () -> tutors.findById(tutorId).orElseThrow()));
     }
 
     private String tutorSession(String token) {

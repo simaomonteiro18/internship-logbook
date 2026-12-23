@@ -4,6 +4,7 @@ import com.simaomonteiro.internshiplogbook.company.CompanyTutor;
 import com.simaomonteiro.internshiplogbook.company.CompanyTutorRepository;
 import com.simaomonteiro.internshiplogbook.internship.Internship;
 import com.simaomonteiro.internshiplogbook.internship.InternshipRepository;
+import com.simaomonteiro.internshiplogbook.outbox.Outbox;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -22,13 +23,15 @@ public class HourRegistryService {
     private final HourRegistryRepository registries;
     private final InternshipRepository internships;
     private final CompanyTutorRepository tutors;
+    private final Outbox outbox;
     private final Clock clock;
 
     HourRegistryService(HourRegistryRepository registries, InternshipRepository internships,
-                        CompanyTutorRepository tutors, Clock clock) {
+                        CompanyTutorRepository tutors, Outbox outbox, Clock clock) {
         this.registries = registries;
         this.internships = internships;
         this.tutors = tutors;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -108,10 +111,13 @@ public class HourRegistryService {
         return registry;
     }
 
+    // o aviso ao estagiario fica no outbox na mesma transacao: ou ficam a rejeicao e o email, ou nenhum (decisao 5)
     @Transactional
     public HourRegistry reject(long tutorId, long viaLinkId, long id, String reason) {
         HourRegistry registry = registryOfTutor(tutorId, id);
         registry.reject(tutor(tutorId), viaLinkId, reason, clock.instant());
+        outbox.registryRejected(registry.getTenantId(), registry.getId(), registry.getInternshipId(),
+                registry.getWorkDate(), registry.getRejectionReason());
         return registry;
     }
 
@@ -119,6 +125,8 @@ public class HourRegistryService {
     public HourRegistry reverse(long tutorId, long id, String reason) {
         HourRegistry registry = registryOfTutor(tutorId, id);
         registry.reverse(tutor(tutorId), reason, clock.instant());
+        outbox.registryReversed(registry.getTenantId(), registry.getId(), registry.getInternshipId(),
+                registry.getWorkDate(), registry.getReversalReason());
         return registry;
     }
 

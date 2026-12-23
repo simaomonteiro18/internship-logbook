@@ -6,8 +6,11 @@ import com.simaomonteiro.internshiplogbook.auth.IssuedTutorLink;
 import com.simaomonteiro.internshiplogbook.auth.TutorLinkService;
 import com.simaomonteiro.internshiplogbook.company.CompanyTutor;
 import com.simaomonteiro.internshiplogbook.company.CompanyTutorRepository;
+import com.simaomonteiro.internshiplogbook.outbox.OutboxJob;
+import com.simaomonteiro.internshiplogbook.outbox.OutgoingEmail;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +45,9 @@ class TutorLinkIT extends IntegrationTest {
 
     @Autowired
     LoggingSystem loggingSystem;
+
+    @Autowired
+    OutboxJob outboxJob;
 
     long schoolA;
     long schoolB;
@@ -148,13 +154,10 @@ class TutorLinkIT extends IntegrationTest {
     }
 
     @Test
-    void newLinkAlwaysAnswers202WithSameBodyAndOnlyIssuesForKnownTokens() {
+    void newLinkRecordsTutorLinkRowOnlyForKnownTokensAndAlwaysAnswers202() {
         String expired = issue(schoolA, paulo).token();
         CLOCK.advance(Duration.ofDays(8));
         String valid = issue(schoolA, rita).token();
-        // o link valido foi emitido ha mais de 15 minutos, por isso um pedido de link novo e atendido
-        CLOCK.advance(Duration.ofMinutes(16));
-        DELIVERIES.clear();
 
         for (String token : List.of(valid, expired, "token-que-ninguem-emitiu")) {
             ResponseEntity<String> response = newLink(Map.of("token", token));
@@ -165,41 +168,73 @@ class TutorLinkIT extends IntegrationTest {
         assertThat(withoutToken.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         assertThat(withoutToken.getBody()).isEqualTo(NEW_LINK_BODY);
 
-        assertThat(DELIVERIES.all()).extracting(IssuedTutorLink::tutorId).containsExactlyInAnyOrder(rita, paulo);
-        assertThat(DELIVERIES.deliveredTo(rita)).extracting(IssuedTutorLink::email).containsExactly("rita@oficina.pt");
-        assertThat(DELIVERIES.deliveredTo(paulo)).extracting(IssuedTutorLink::email).containsExactly("paulo@oficina.pt");
-        String ritaNew = DELIVERIES.deliveredTo(rita).getFirst().token();
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT (payload ->> 'tutorId')::BIGINT FROM outbox_message WHERE type = 'TUTOR_LINK' AND status = 'PENDING'",
+                Long.class)).containsExactlyInAnyOrder(rita, paulo);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM tutor_link", Long.class))
+                .as("o link so e criado quando o email sai").isEqualTo(2);
+        assertThat(sessionStatus(valid)).isEqualTo(HttpStatus.OK);
+
+        outboxJob.sendPending();
+        assertThat(EMAILS.sent()).extracting(OutgoingEmail::to).containsExactlyInAnyOrder("rita@oficina.pt", "paulo@oficina.pt");
+        String ritaNew = tokenIn(EMAILS.sentTo("rita@oficina.pt").getFirst());
         assertThat(sessionStatus(ritaNew)).isEqualTo(HttpStatus.OK);
         assertThat(sessionStatus(valid)).as("o link novo revoga o antigo").isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
 
-        // segundo pedido dentro dos 15 minutos, com o token antigo e com o novo: nenhum gera outro link
+    @Test
+    void newLinkRecordsNoOtherRowWithinFifteenMinutesOrWhilePending() {
+        String token = issue(schoolA, rita).token();
+
+        newLink(Map.of("token", token));
+        assertThat(tutorLinkRows(rita)).isEqualTo(1);
+
+        // passados os 15 minutos, a linha ainda PENDING (o SMTP pode estar em baixo) continua a impedir outra
+        CLOCK.advance(Duration.ofMinutes(16));
+        assertThat(newLink(Map.of("token", token)).getBody()).isEqualTo(NEW_LINK_BODY);
+        assertThat(tutorLinkRows(rita)).isEqualTo(1);
+
+        outboxJob.sendPending();
+        String sent = tokenIn(EMAILS.sentTo("rita@oficina.pt").getLast());
+
+        // a linha enviada tem mais de 15 minutos: o pedido seguinte grava outra, enviada logo a seguir
+        newLink(Map.of("token", sent));
+        assertThat(tutorLinkRows(rita)).isEqualTo(2);
+        outboxJob.sendPending();
+        String latest = tokenIn(EMAILS.sentTo("rita@oficina.pt").getLast());
+
+        // dentro dos 15 minutos da ultima linha, ja enviada, com o token antigo e com o novo: nenhum grava outra
         CLOCK.advance(Duration.ofMinutes(14));
-        assertThat(newLink(Map.of("token", valid)).getBody()).isEqualTo(NEW_LINK_BODY);
-        assertThat(newLink(Map.of("token", ritaNew)).getBody()).isEqualTo(NEW_LINK_BODY);
-        assertThat(DELIVERIES.deliveredTo(rita)).hasSize(1);
+        for (String any : List.of(token, sent, latest)) {
+            ResponseEntity<String> response = newLink(Map.of("token", any));
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+            assertThat(response.getBody()).isEqualTo(NEW_LINK_BODY);
+        }
+        assertThat(tutorLinkRows(rita)).isEqualTo(2);
 
         CLOCK.advance(Duration.ofMinutes(1));
-        newLink(Map.of("token", valid));
-        assertThat(DELIVERIES.deliveredTo(rita)).as("passados os 15 minutos").hasSize(2);
+        newLink(Map.of("token", latest));
+        assertThat(tutorLinkRows(rita)).as("passados os 15 minutos").isEqualTo(3);
+        assertThat(tutorLinkRows(paulo)).as("os pedidos de outro tutor nao contam").isZero();
     }
 
     @Test
     void tableNeverStoresTokenInClear() {
-        List<String> tokens = List.of(
+        List<String> tokens = new ArrayList<>(List.of(
                 issue(schoolA, rita).token(),
                 issue(schoolA, rita).token(),
-                issue(schoolB, marta).token());
+                issue(schoolB, marta).token()));
         CLOCK.advance(Duration.ofMinutes(16));
         newLink(Map.of("token", tokens.getFirst()));
-        List<String> all = DELIVERIES.all().stream().map(IssuedTutorLink::token).toList();
-        assertThat(all).hasSize(4).containsAll(tokens);
+        outboxJob.sendPending();
+        tokens.add(tokenIn(EMAILS.sentTo("rita@oficina.pt").getLast()));
 
         // cada linha inteira, com todas as colunas, como texto
         List<String> rows = jdbcTemplate.queryForList("SELECT l::text FROM tutor_link l", String.class);
         List<String> hashes = jdbcTemplate.queryForList("SELECT token_hash FROM tutor_link", String.class);
 
         assertThat(rows).hasSize(4);
-        for (String token : all) {
+        for (String token : tokens) {
             // 32 bytes em base64url sem padding
             assertThat(token).matches("[A-Za-z0-9_-]{43}");
             assertThat(rows).noneMatch(row -> row.contains(token));
@@ -207,27 +242,33 @@ class TutorLinkIT extends IntegrationTest {
         }
     }
 
-    // com os logs do Spring MVC, do Spring Security e do JdbcTemplate no nivel mais detalhado, o token nunca aparece.
-    // O cliente HTTP do teste fica de fora: e ele que envia o token, nao a aplicacao
+    // com os logs do Spring MVC, do Spring Security, do JdbcTemplate e do envio no nivel mais detalhado, o token nunca
+    // aparece. O cliente HTTP do teste fica de fora: e ele que envia o token, nao a aplicacao
     @Test
     void tokenNeverAppearsInLogs(CapturedOutput output) {
         List<String> loggers = List.of("com.simaomonteiro.internshiplogbook", "org.springframework.web.servlet",
-                "org.springframework.security", "org.springframework.jdbc");
+                "org.springframework.security", "org.springframework.jdbc", "org.springframework.mail",
+                "org.springframework.transaction");
         loggers.forEach(logger -> loggingSystem.setLogLevel(logger, LogLevel.TRACE));
         try {
+            List<String> tokens = new ArrayList<>();
             String token = issue(schoolB, marta).token();
+            tokens.add(token);
             String jwt = sessionToken(token);
             tutorGet(jwt);
             CLOCK.advance(Duration.ofMinutes(16));
             newLink(Map.of("token", token));
-            String renewed = DELIVERIES.deliveredTo(marta).getLast().token();
-            issue(schoolB, marta);
+            outboxJob.sendPending();
+            String renewed = tokenIn(EMAILS.sentTo("marta@loja.pt").getLast());
+            tokens.add(renewed);
+            tokens.add(issue(schoolB, marta).token());
             session(renewed).toBodilessEntity();
 
             assertThat(output.getAll()).contains("Link emitido para o tutor " + marta);
             assertThat(output.getAll()).contains("TutorLinkRequest[token=***]");
-            for (IssuedTutorLink link : DELIVERIES.all()) {
-                assertThat(output.getAll()).doesNotContain(link.token());
+            assertThat(output.getAll()).contains("Email do outbox enviado");
+            for (String any : tokens) {
+                assertThat(output.getAll()).doesNotContain(any);
             }
         } finally {
             loggers.forEach(logger -> loggingSystem.setLogLevel(logger, null));
@@ -236,8 +277,13 @@ class TutorLinkIT extends IntegrationTest {
 
     private IssuedTutorLink issue(long tenantId, long tutorId) {
         CompanyTutor tutor = asTenant(tenantId, () -> tutors.findById(tutorId).orElseThrow());
-        tutorLinkService.issue(tutor);
-        return DELIVERIES.deliveredTo(tutorId).getLast();
+        return tutorLinkService.issue(tutor);
+    }
+
+    private long tutorLinkRows(long tutorId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM outbox_message WHERE type = 'TUTOR_LINK' AND (payload ->> 'tutorId')::BIGINT = ?",
+                Long.class, tutorId);
     }
 
     private RestClient.ResponseSpec session(String token) {
