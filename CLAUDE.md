@@ -195,7 +195,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - o new-link grava uma linha TUTOR_LINK, nao grava outra dentro de 15 minutos nem com uma ja PENDING, e responde sempre 202 com o mesmo corpo;
      - o `SmtpEmailSender` entrega no Mailpit (com Testcontainers, GenericContainer) um email com o Message-ID certo.
 
-   5.1. **Lembretes e limpeza** (decisoes 1, 5 e 11 do design doc)
+   5.1. **Lembretes e limpeza** (decisoes 1, 5 e 11 do design doc) - feito
    - Sem dependencias novas.
    - Migracao `V7`: tabela `job_run` (job, period_start DATE, tenant_id FK para school, completed_at) com UNIQUE (job, period_start, tenant_id).
    - Job dos lembretes (`@Scheduled` as sextas as 16h, hora de Lisboa; cron configuravel, desligado nos testes, que chamam o job diretamente):
@@ -221,6 +221,31 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - uma escola que falhou numa execucao e tratada na execucao seguinte, e as escolas ja tratadas nao;
      - na semana seguinte os lembretes voltam a ser gravados;
      - a limpeza apaga os refresh tokens expirados ha mais de um dia e mantem os outros; apaga as linhas SENT com mais de 30 dias e mantem as mais recentes e todas as FAILED; nao toca nos links do tutor.
-6. **Texto, PDF e S3**: jsoup, template Thymeleaf com OpenHTMLtoPDF, upload antes da linha, limpeza de orfaos. MinIO em local.
+6. **Texto do estagiario** (decisoes 1 e 10 do design doc)
+   - Dependencia nova: jsoup. Pergunta antes de acrescentar qualquer outra.
+   - Migracao `V8`:
+     - `weekly_activity` (id, tenant_id, internship_id, week_start DATE com CHECK de ser segunda-feira, description_html, reflection_html, created_at, updated_at), com UNIQUE (internship_id, week_start) e FK composta (tenant_id, internship_id);
+     - `notebook_final_section` (id, tenant_id, internship_id UNIQUE, company_description_html, self_assessment_html, created_at, updated_at), com FK composta (tenant_id, internship_id).
+   - Entidades com `@TenantId`.
+   - `HtmlSanitizer`: um unico componente, com o Safelist do jsoup a deixar passar so `<b>`, `<i>`, `<ul>`, `<li>` e `<p>`, sem atributos. E usado pelos dois servicos que gravam texto, e o texto e sempre sanitizado antes de ser gravado.
+   - Limites validados com `@Size` nos DTOs, antes de sanitizar: descricao 5000, reflexao 3000, caracterizacao da empresa 8000, autoavaliacao 8000.
+   - Endpoints so para INTERN, sobre um estagio do proprio estagiario; se nao for dele, 404:
+     - `PUT /api/internships/{id}/weekly-activities/{weekStart}` grava ou atualiza a semana (descricao e reflexao);
+     - `GET /api/internships/{id}/weekly-activities` lista as semanas por ordem;
+     - `PUT /api/internships/{id}/final-section` grava ou atualiza a caracterizacao da empresa e a autoavaliacao;
+     - `GET /api/internships/{id}/final-section`.
+   - Validacoes da semana, com 400 se falharem: weekStart tem de ser uma segunda-feira, a semana tem de ter pelo menos um dia dentro do periodo do estagio, e nao pode comecar no futuro (`Clock`, hora de Lisboa).
+   - Neste passo o texto pode ser sempre editado. O bloqueio depois da entrega chega no 6.2.
+   - Criterios de aceitacao:
+     - o sanitizador mantem `<b>`, `<i>`, `<ul>`, `<li>` e `<p>`; remove `<script>`, `<img>`, `<a>`, `<style>` e todos os atributos; e limpa um bloco colado do Word com `<span style>`, `<font>` e classes, mantendo o texto;
+     - nenhuma linha gravada contem "<img", "<script" ou "style=", mesmo quando o pedido as traz;
+     - um texto acima do limite da 400, em cada um dos quatro campos;
+     - dois PUT iguais para a mesma semana deixam uma so linha, com o conteudo do ultimo;
+     - uma semana que nao comeca a segunda, uma semana fora do estagio e uma semana futura dao 400;
+     - um estagiario que acede ao estagio de outro recebe 404, e o isolamento entre escolas mantem-se.
 
-O passo 6 so se detalha quando chegar a vez dele.
+   6.1. **Pre-visualizacao do PDF**: template Thymeleaf com OpenHTMLtoPDF, gerado na hora, sem guardar nada.
+
+   6.2. **Entrega: S3, versoes, hash e prova por email**: upload antes da linha, versoes com SUBSTITUIDO, SHA-256, email de confirmacao pelo outbox, bloqueio do texto depois da entrega, limpeza de orfaos. MinIO em local.
+
+Os passos 6.1 e 6.2 so se detalham quando chegar a vez deles.
