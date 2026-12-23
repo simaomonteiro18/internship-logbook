@@ -8,11 +8,9 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,24 +32,6 @@ class HourRegistryController {
 
         HourEntry toEntry() {
             return new HourEntry(workDate, startTime, endTime, breakMinutes);
-        }
-    }
-
-    record HourRegistryResponse(
-            Long id,
-            LocalDate workDate,
-            @JsonFormat(pattern = "HH:mm") LocalTime startTime,
-            @JsonFormat(pattern = "HH:mm") LocalTime endTime,
-            int breakMinutes,
-            long workedMinutes,
-            HourRegistryStatus status,
-            String rejectionReason,
-            String reversalReason) {
-
-        static HourRegistryResponse from(HourRegistry registry) {
-            return new HourRegistryResponse(registry.getId(), registry.getWorkDate(), registry.getStartTime(),
-                    registry.getEndTime(), registry.getBreakMinutes(), registry.workedMinutes(), registry.getStatus(),
-                    registry.getRejectionReason(), registry.getReversalReason());
         }
     }
 
@@ -100,23 +80,5 @@ class HourRegistryController {
     // o estagiario e sempre o do JWT, nunca um id que venha no pedido
     private static long internId(Jwt jwt) {
         return Long.parseLong(jwt.getSubject());
-    }
-
-    @ExceptionHandler(HourRegistryNotFoundException.class)
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    ProblemDetail notFound(HourRegistryNotFoundException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
-    }
-
-    @ExceptionHandler(InvalidHourRegistryException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    ProblemDetail invalid(InvalidHourRegistryException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
-    }
-
-    @ExceptionHandler({HourRegistryStateException.class, DuplicateWorkDateException.class})
-    @ResponseStatus(HttpStatus.CONFLICT)
-    ProblemDetail conflict(RuntimeException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
     }
 }

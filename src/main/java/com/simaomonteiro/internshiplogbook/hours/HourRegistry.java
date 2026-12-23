@@ -109,23 +109,20 @@ public class HourRegistry {
         updatedAt = now;
     }
 
-    public void approve(CompanyTutor tutor, Instant now) {
+    // o link usado fica gravado: se for revogado por abuso, sabe-se que validacoes vieram dele (decisao 4)
+    public void approve(CompanyTutor tutor, long viaLinkId, Instant now) {
         Objects.requireNonNull(tutor, "tutor");
         requireStatus("aprovar", SUBMITTED);
         status = APPROVED;
-        validatedBy = tutor.getId();
-        validatedAt = now;
-        updatedAt = now;
+        validated(tutor, viaLinkId, now);
     }
 
-    public void reject(CompanyTutor tutor, String reason, Instant now) {
+    public void reject(CompanyTutor tutor, long viaLinkId, String reason, Instant now) {
         Objects.requireNonNull(tutor, "tutor");
         requireStatus("rejeitar", SUBMITTED);
         rejectionReason = requireReason(reason);
         status = REJECTED;
-        validatedBy = tutor.getId();
-        validatedAt = now;
-        updatedAt = now;
+        validated(tutor, viaLinkId, now);
     }
 
     // validated_by e validated_at ficam intactos: continuam a dizer quem aprovou
@@ -145,6 +142,13 @@ public class HourRegistry {
 
     public long workedMinutes() {
         return entry().workedMinutes();
+    }
+
+    private void validated(CompanyTutor tutor, long viaLinkId, Instant now) {
+        validatedBy = tutor.getId();
+        validatedViaLinkId = viaLinkId;
+        validatedAt = now;
+        updatedAt = now;
     }
 
     private void apply(HourEntry entry, Instant now) {

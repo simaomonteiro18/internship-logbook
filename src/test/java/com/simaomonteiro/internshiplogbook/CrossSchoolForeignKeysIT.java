@@ -98,6 +98,29 @@ class CrossSchoolForeignKeysIT extends IntegrationTest {
                 .hasMessageContaining("fk_hour_registry_internship");
     }
 
+    @Test
+    void tutorLinkOfSchoolBForTutorOfSchoolAIsRefused() {
+        assertThatThrownBy(() -> insertTutorLink(b.school(), a.tutor()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_tutor_link_tutor");
+
+        assertThat(insertTutorLink(b.school(), b.tutor())).isPositive();
+    }
+
+    @Test
+    void hourRegistryValidatedViaLinkOfAnotherSchoolIsRefused() {
+        long internshipA = insertInternship(a.school(), a.intern(), a.supervisor(), a.tutor(), a.company(),
+                START_DATE, END_DATE, 300);
+        long linkA = insertTutorLink(a.school(), a.tutor());
+        long linkB = insertTutorLink(b.school(), b.tutor());
+
+        assertThatThrownBy(() -> insertValidatedRegistry(a.school(), internshipA, a.tutor(), linkB))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_hour_registry_validated_via_link");
+
+        insertValidatedRegistry(a.school(), internshipA, a.tutor(), linkA);
+    }
+
     private SchoolData schoolData(String letter) {
         String domain = "escola-" + letter.toLowerCase() + ".pt";
         long school = insertSchool("Escola " + letter);
@@ -115,5 +138,14 @@ class CrossSchoolForeignKeysIT extends IntegrationTest {
                      validated_by, reversed_by, created_at, updated_at)
                 VALUES (?, ?, DATE '2026-09-11', TIME '09:00', TIME '17:00', 0, ?, ?, ?, now(), now())
                 """, tenantId, internshipId, status, validatedBy, reversedBy);
+    }
+
+    private void insertValidatedRegistry(long tenantId, long internshipId, long validatedBy, long viaLinkId) {
+        jdbcTemplate.update("""
+                INSERT INTO hour_registry
+                    (tenant_id, internship_id, work_date, start_time, end_time, break_minutes, status,
+                     validated_by, validated_via_link_id, created_at, updated_at)
+                VALUES (?, ?, DATE '2026-09-11', TIME '09:00', TIME '17:00', 0, 'APPROVED', ?, ?, now(), now())
+                """, tenantId, internshipId, validatedBy, viaLinkId);
     }
 }

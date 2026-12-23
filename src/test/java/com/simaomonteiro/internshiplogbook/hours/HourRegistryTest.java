@@ -28,6 +28,7 @@ class HourRegistryTest {
 
     static final Instant NOW = Instant.parse("2026-09-14T09:00:00Z");
     static final CompanyTutor TUTOR = new CompanyTutor(1L, "Rita Gomes", "rita@empresa.pt");
+    static final long LINK_ID = 7L;
     static final HourEntry ENTRY = entry(LocalTime.of(9, 0), LocalTime.of(17, 0), 60);
     static final HourEntry OTHER_ENTRY = entry(LocalTime.of(10, 0), LocalTime.of(14, 0), 0);
 
@@ -70,7 +71,7 @@ class HourRegistryTest {
     void rejectWithoutReasonIsRefused(String reason) {
         HourRegistry registry = inStatus(SUBMITTED);
 
-        assertThatThrownBy(() -> registry.reject(TUTOR, reason, NOW))
+        assertThatThrownBy(() -> registry.reject(TUTOR, LINK_ID, reason, NOW))
                 .isInstanceOf(InvalidHourRegistryException.class)
                 .hasMessage("O motivo é obrigatório.");
         assertThat(registry.getStatus()).isEqualTo(SUBMITTED);
@@ -106,7 +107,7 @@ class HourRegistryTest {
     @Test
     void resubmittingClearsRejectionReason() {
         HourRegistry registry = inStatus(SUBMITTED);
-        registry.reject(TUTOR, "  Faltou a pausa de almoço.  ", NOW);
+        registry.reject(TUTOR, LINK_ID, "  Faltou a pausa de almoço.  ", NOW);
         assertThat(registry.getRejectionReason()).isEqualTo("Faltou a pausa de almoço.");
 
         registry.edit(OTHER_ENTRY, NOW);
@@ -118,11 +119,12 @@ class HourRegistryTest {
     @Test
     void reverseKeepsWhoApprovedAndWhen() {
         HourRegistry registry = inStatus(SUBMITTED);
-        registry.approve(TUTOR, NOW);
+        registry.approve(TUTOR, LINK_ID, NOW);
 
         registry.reverse(TUTOR, "Horas trocadas com o dia seguinte.", NOW.plusSeconds(3600));
 
         assertThat(registry.getValidatedAt()).isEqualTo(NOW);
+        assertThat(registry.getValidatedViaLinkId()).isEqualTo(LINK_ID);
         assertThat(registry.getReversedAt()).isEqualTo(NOW.plusSeconds(3600));
         assertThat(registry.getReversalReason()).isEqualTo("Horas trocadas com o dia seguinte.");
     }
@@ -131,7 +133,7 @@ class HourRegistryTest {
     void reasonLongerThanColumnIsRefused() {
         HourRegistry registry = inStatus(SUBMITTED);
 
-        assertThatThrownBy(() -> registry.reject(TUTOR, "x".repeat(1001), NOW))
+        assertThatThrownBy(() -> registry.reject(TUTOR, LINK_ID, "x".repeat(1001), NOW))
                 .isInstanceOf(InvalidHourRegistryException.class);
     }
 
@@ -172,15 +174,15 @@ class HourRegistryTest {
             case SUBMITTED -> registry.submit(NOW);
             case APPROVED -> {
                 registry.submit(NOW);
-                registry.approve(TUTOR, NOW);
+                registry.approve(TUTOR, LINK_ID, NOW);
             }
             case REJECTED -> {
                 registry.submit(NOW);
-                registry.reject(TUTOR, "Horas a mais.", NOW);
+                registry.reject(TUTOR, LINK_ID, "Horas a mais.", NOW);
             }
             case REVERSED -> {
                 registry.submit(NOW);
-                registry.approve(TUTOR, NOW);
+                registry.approve(TUTOR, LINK_ID, NOW);
                 registry.reverse(TUTOR, "Dia errado.", NOW);
             }
         }
@@ -191,8 +193,8 @@ class HourRegistryTest {
     private static void perform(Action action, HourRegistry registry) {
         switch (action) {
             case SUBMIT -> registry.submit(NOW);
-            case APPROVE -> registry.approve(TUTOR, NOW);
-            case REJECT -> registry.reject(TUTOR, "Horas a mais.", NOW);
+            case APPROVE -> registry.approve(TUTOR, LINK_ID, NOW);
+            case REJECT -> registry.reject(TUTOR, LINK_ID, "Horas a mais.", NOW);
             case REVERSE -> registry.reverse(TUTOR, "Dia errado.", NOW);
             case EDIT -> registry.edit(OTHER_ENTRY, NOW);
             case DELETE -> registry.ensureDeletable();

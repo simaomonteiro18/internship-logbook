@@ -17,12 +17,22 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/auth")
 class AuthController {
 
+    record NewLinkResponse(String message) {
+    }
+
+    // o mesmo corpo aconteca o que acontecer, para a resposta nao revelar se o token corresponde a um link
+    static final NewLinkResponse NEW_LINK_RESPONSE =
+            new NewLinkResponse("Se o link for válido, vai receber um link novo no email registado.");
+
     private final LoginService loginService;
     private final RefreshTokenService refreshTokenService;
+    private final TutorLinkService tutorLinkService;
 
-    AuthController(LoginService loginService, RefreshTokenService refreshTokenService) {
+    AuthController(LoginService loginService, RefreshTokenService refreshTokenService,
+                   TutorLinkService tutorLinkService) {
         this.loginService = loginService;
         this.refreshTokenService = refreshTokenService;
+        this.tutorLinkService = tutorLinkService;
     }
 
     @PostMapping("/intern/login")
@@ -56,6 +66,23 @@ class AuthController {
                 .build();
     }
 
+    @PostMapping("/tutor/session")
+    LoginResponse tutorSession(@RequestBody TutorLinkRequest request) {
+        if (!request.hasToken()) {
+            throw new InvalidTutorLinkException();
+        }
+        return tutorLinkService.openSession(request.token()).orElseThrow(InvalidTutorLinkException::new);
+    }
+
+    @PostMapping("/tutor/new-link")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    NewLinkResponse newTutorLink(@RequestBody TutorLinkRequest request) {
+        if (request.hasToken()) {
+            tutorLinkService.requestNewLink(request.token());
+        }
+        return NEW_LINK_RESPONSE;
+    }
+
     @ExceptionHandler(InvalidCredentialsException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     ProblemDetail invalidCredentials(InvalidCredentialsException exception) {
@@ -65,6 +92,12 @@ class AuthController {
     @ExceptionHandler(InvalidRefreshTokenException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     ProblemDetail invalidRefreshToken(InvalidRefreshTokenException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, exception.getMessage());
+    }
+
+    @ExceptionHandler(InvalidTutorLinkException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    ProblemDetail invalidTutorLink(InvalidTutorLinkException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, exception.getMessage());
     }
 

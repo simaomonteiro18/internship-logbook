@@ -19,7 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-// as transicoes do tutor ainda nao tem endpoint (passo 4), por isso testam-se aqui, pelo servico
+// as transicoes do tutor testadas pelo servico; pela API estao no TutorApiIT
 class HourRegistryServiceIT extends IntegrationTest {
 
     static final LocalDate MONDAY = LocalDate.of(2026, 9, 14);
@@ -31,6 +31,8 @@ class HourRegistryServiceIT extends IntegrationTest {
     long internId;
     long tutorId;
     long otherTutorId;
+    long linkId;
+    long otherLinkId;
     long internshipId;
 
     @BeforeEach
@@ -41,6 +43,8 @@ class HourRegistryServiceIT extends IntegrationTest {
         long company = insertCompany(school, "Oficina Lda");
         tutorId = insertTutor(school, company, "Rita Gomes", "rita@oficina.pt");
         otherTutorId = insertTutor(school, company, "Paulo Dias", "paulo@oficina.pt");
+        linkId = insertTutorLink(school, tutorId);
+        otherLinkId = insertTutorLink(school, otherTutorId);
         internshipId = insertInternship(school, internId, supervisorId, tutorId, company,
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 300);
     }
@@ -49,14 +53,14 @@ class HourRegistryServiceIT extends IntegrationTest {
     void rejectedCorrectedApprovedAndReversedKeepsApproverAndOnlyReversalReason() {
         long id = create(MONDAY, LocalTime.of(9, 0), LocalTime.of(19, 0), 0).getId();
         asTenant(school, () -> service.submit(internId, internshipId, id));
-        asTenant(school, () -> service.reject(tutorId, id, "Faltou a pausa de almoço."));
+        asTenant(school, () -> service.reject(tutorId, linkId, id, "Faltou a pausa de almoço."));
 
         asTenant(school, () -> service.edit(internId, internshipId, id,
                 new HourEntry(MONDAY, LocalTime.of(9, 0), LocalTime.of(19, 0), 60)));
         asTenant(school, () -> service.submit(internId, internshipId, id));
         CLOCK.advance(Duration.ofHours(1));
         Instant approvedAt = CLOCK.instant();
-        asTenant(school, () -> service.approve(tutorId, id));
+        asTenant(school, () -> service.approve(tutorId, linkId, id));
         CLOCK.advance(Duration.ofDays(2));
         Instant reversedAt = CLOCK.instant();
         asTenant(school, () -> service.reverse(tutorId, id, "As horas eram de terça-feira."));
@@ -77,7 +81,7 @@ class HourRegistryServiceIT extends IntegrationTest {
         asTenant(school, () -> service.submit(internId, internshipId, first));
         assertThat(approvedMinutes()).isZero();
 
-        asTenant(school, () -> service.approve(tutorId, first));
+        asTenant(school, () -> service.approve(tutorId, linkId, first));
         assertThat(approvedMinutes()).isEqualTo(420);
 
         asTenant(school, () -> service.reverse(tutorId, first, "Estava de férias."));
@@ -87,7 +91,7 @@ class HourRegistryServiceIT extends IntegrationTest {
         asTenant(school, () -> service.submit(internId, internshipId, replacement));
         assertThat(approvedMinutes()).isZero();
 
-        asTenant(school, () -> service.approve(tutorId, replacement));
+        asTenant(school, () -> service.approve(tutorId, linkId, replacement));
         assertThat(approvedMinutes()).isEqualTo(240);
     }
 
@@ -98,7 +102,7 @@ class HourRegistryServiceIT extends IntegrationTest {
         long rejected = create(MONDAY.minusDays(1), LocalTime.of(9, 0), LocalTime.of(17, 0), 0).getId();
         asTenant(school, () -> service.submit(internId, internshipId, submitted));
         asTenant(school, () -> service.submit(internId, internshipId, rejected));
-        asTenant(school, () -> service.reject(tutorId, rejected, "Não esteve cá."));
+        asTenant(school, () -> service.reject(tutorId, linkId, rejected, "Não esteve cá."));
 
         assertThat(approvedMinutes()).isZero();
         assertThat(asTenant(school, () -> service.summary(internId, internshipId)).requiredHours()).isEqualTo(300);
@@ -109,11 +113,11 @@ class HourRegistryServiceIT extends IntegrationTest {
         long id = create(MONDAY, LocalTime.of(9, 0), LocalTime.of(17, 0), 0).getId();
         asTenant(school, () -> service.submit(internId, internshipId, id));
 
-        assertThatThrownBy(() -> asTenant(school, () -> service.reject(tutorId, id, " ")))
+        assertThatThrownBy(() -> asTenant(school, () -> service.reject(tutorId, linkId, id, " ")))
                 .isInstanceOf(InvalidHourRegistryException.class);
         assertThat(status(id)).isEqualTo("SUBMITTED");
 
-        asTenant(school, () -> service.approve(tutorId, id));
+        asTenant(school, () -> service.approve(tutorId, linkId, id));
         assertThatThrownBy(() -> asTenant(school, () -> service.reverse(tutorId, id, null)))
                 .isInstanceOf(InvalidHourRegistryException.class);
         assertThat(status(id)).isEqualTo("APPROVED");
@@ -124,7 +128,7 @@ class HourRegistryServiceIT extends IntegrationTest {
         long id = create(MONDAY, LocalTime.of(9, 0), LocalTime.of(17, 0), 0).getId();
         asTenant(school, () -> service.submit(internId, internshipId, id));
 
-        assertThatThrownBy(() -> asTenant(school, () -> service.approve(otherTutorId, id)))
+        assertThatThrownBy(() -> asTenant(school, () -> service.approve(otherTutorId, otherLinkId, id)))
                 .hasMessage("Estágio ou registo de horas não encontrado.");
         assertThat(status(id)).isEqualTo("SUBMITTED");
     }
@@ -135,7 +139,7 @@ class HourRegistryServiceIT extends IntegrationTest {
         long id = create(MONDAY, LocalTime.of(9, 0), LocalTime.of(17, 0), 0).getId();
         asTenant(school, () -> service.submit(internId, internshipId, id));
 
-        assertThatThrownBy(() -> asTenant(otherSchool, () -> service.approve(tutorId, id)))
+        assertThatThrownBy(() -> asTenant(otherSchool, () -> service.approve(tutorId, linkId, id)))
                 .hasMessage("Estágio ou registo de horas não encontrado.");
         assertThat(status(id)).isEqualTo("SUBMITTED");
     }
@@ -145,10 +149,11 @@ class HourRegistryServiceIT extends IntegrationTest {
         long id = create(MONDAY, LocalTime.of(9, 0), LocalTime.of(17, 0), 0).getId();
         asTenant(school, () -> service.submit(internId, internshipId, id));
 
-        HourRegistry approved = asTenant(school, () -> service.approve(tutorId, id));
+        HourRegistry approved = asTenant(school, () -> service.approve(tutorId, linkId, id));
 
         assertThat(approved.getStatus()).isEqualTo(HourRegistryStatus.APPROVED);
         assertThat(approved.getValidatedBy()).isEqualTo(tutorId);
+        assertThat(approved.getValidatedViaLinkId()).isEqualTo(linkId);
         assertThat(approved.getValidatedAt()).isEqualTo(START);
     }
 
