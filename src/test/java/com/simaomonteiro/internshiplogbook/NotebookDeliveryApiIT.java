@@ -163,6 +163,30 @@ class NotebookDeliveryApiIT extends NotebookDeliveryTestBase {
         }
     }
 
+    @Test
+    void reversalGives409WhileTheNotebookIsLockedAndWorksAfterTheReopening() {
+        long approved = jdbcTemplate.queryForObject("SELECT id FROM hour_registry", Long.class);
+        String rita = tutorToken();
+        delivered();
+        List<Map<String, Object>> before = jdbcTemplate.queryForList("SELECT * FROM hour_registry");
+        int emailsBefore = outboxCount();
+
+        ResponseEntity<Map<String, Object>> refused = reverse(approved, rita);
+
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(refused.getBody().get("detail"))
+                .isEqualTo("O caderno foi entregue. Contacta o professor acompanhante.");
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM hour_registry")).isEqualTo(before);
+        assertThat(outboxCount()).as("o estagiario nao recebe aviso de reversao").isEqualTo(emailsBefore);
+
+        assertThat(reopen(internship, carla, Map.of("reason", "Dia errado")).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(reverse(approved, rita).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM hour_registry"))
+                .containsEntry("status", "REVERSED")
+                .containsEntry("reversed_by", tutorA);
+    }
+
     // reabertura
 
     @Test
@@ -343,6 +367,11 @@ class NotebookDeliveryApiIT extends NotebookDeliveryTestBase {
                     (tenant_id, internship_id, version, s3_key, sha256, size_bytes, template_version, status, delivered_at)
                 VALUES (?, ?, ?, ?, ?, 1000, 'default-v1', ?, now())
                 """, schoolA, internship, version, key, sha256, status);
+    }
+
+    private ResponseEntity<Map<String, Object>> reverse(long registryId, String token) {
+        return call(HttpMethod.POST, token, "/api/tutor/hour-registries/" + registryId + "/reverse",
+                Map.of("reason", "Dia errado")).toEntity(OBJECT);
     }
 
     private static void assertLocked(ResponseEntity<Map<String, Object>> response) {

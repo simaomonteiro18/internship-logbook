@@ -22,5 +22,8 @@ public interface InternshipRepository extends JpaRepository<Internship, Long> {
 
     Optional<Internship> findByIdAndTutorId(Long id, Long tutorId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Internship> findWithLockByIdAndTutorId(Long id, Long tutorId);
+
     List<Internship> findByTutorIdOrderByStartDateAscIdAsc(Long tutorId);
 }

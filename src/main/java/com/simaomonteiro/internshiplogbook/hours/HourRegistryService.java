@@ -124,9 +124,14 @@ public class HourRegistryService {
         return registry;
     }
 
+    // com o caderno entregue, as horas do PDF deixavam de ser as aprovadas: o professor reabre primeiro (decisao 7). A
+    // linha do estagio fica bloqueada, para uma entrega nao ser gravada a meio da reversao
     @Transactional
     public HourRegistry reverse(long tutorId, long id, String reason) {
-        HourRegistry registry = registryOfTutor(tutorId, id);
+        HourRegistry registry = registries.findById(id).orElseThrow(HourRegistryNotFoundException::new);
+        Internship internship = internships.findWithLockByIdAndTutorId(registry.getInternshipId(), tutorId)
+                .orElseThrow(HourRegistryNotFoundException::new);
+        notebookLock.ensureReversible(internship.getId());
         registry.reverse(tutor(tutorId), reason, clock.instant());
         outbox.registryReversed(registry.getTenantId(), registry.getId(), registry.getInternshipId(),
                 registry.getWorkDate(), registry.getReversalReason());
