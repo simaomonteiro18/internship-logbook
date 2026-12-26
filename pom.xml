@@ -20,7 +20,7 @@
     <properties>
         <java.version>25</java.version>
         <jsoup.version>1.24.1</jsoup.version>
-        <openhtmltopdf.version>1.5.5</openhtmltopdf.version>
+        <openhtmltopdf.version>1.2.9</openhtmltopdf.version>
     </properties>
 
     <dependencies>

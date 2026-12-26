@@ -23,6 +23,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
 
 - Nunca leias, cries ou alteres ficheiros `.env`. Segredos e credenciais so por variaveis de ambiente.
 - Pergunta antes de acrescentar qualquer dependencia que nao esteja na lista do passo.
+- Dependencias novas ou atualizadas usam a versao mais recente com pelo menos 7 dias no Maven Central.
 - Nunca facas commit em `main` nem em `develop`. Trabalha num branch por passo (`feat/passo-1-esqueleto`, etc.).
 - Conventional commits (`feat:`, `fix:`, `test:`, `chore:`, `docs:`, `refactor:`).
 - Adiciona ficheiros pelo nome, nunca `git add .` nem `git add -A`. Mostra `git diff --cached --stat` antes de cada commit.
@@ -247,7 +248,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - os quatro endpoints respondem 403 a tokens de SUPERVISOR e de TUTOR, incluindo um tutor com o mesmo id do estagiario dono do estagio, na mesma escola: nao le nem grava o texto, e a tabela fica igual.
 
    6.1. **Pre-visualizacao do PDF** (decisoes 6, 7 e 10 do design doc)
-   - Dependencias novas: `io.github.openhtmltopdf:openhtmltopdf-pdfbox` (1.5.5, a mais recente no Maven Central) e `org.thymeleaf:thymeleaf` (so o core, com a versao gerida pelo Spring Boot, sem o starter). Pergunta antes de acrescentar qualquer outra. O HTML do Thymeleaf passa a documento W3C com o jsoup, que ja esta no projeto (W3CDom).
+   - Dependencias novas: `io.github.openhtmltopdf:openhtmltopdf-pdfbox` (1.2.9, de 18/12/2026, a mais recente com pelo menos 7 dias no Maven Central) e `org.thymeleaf:thymeleaf` (so o core, com a versao gerida pelo Spring Boot, sem o starter). Pergunta antes de acrescentar qualquer outra. O HTML do Thymeleaf passa a documento W3C com o jsoup, que ja esta no projeto (W3CDom).
    - Fonte: Liberation Sans (licenca OFL), em `src/main/resources/fonts` com o ficheiro da licenca ao lado, registada no builder a partir do classpath, para os acentos sairem sempre iguais.
    - Sem recursos externos: o gerador nao vai buscar nenhum URL. Qualquer pedido de recurso (img, link, url() no CSS) e recusado.
    - `NotebookTemplateSource`: devolve o conteudo do template e a sua versao. A unica implementacao, `ClasspathNotebookTemplateSource`, le `src/main/resources/notebook/default-template.html`, com a versao "default-v1". O motor Thymeleaf usa um `StringTemplateResolver`, para no 6.2 o template poder vir do S3 como texto.
