@@ -42,10 +42,11 @@ public class NotebookPdfGenerator {
         this.engine.setTemplateResolver(resolver);
     }
 
-    public byte[] generate(NotebookContent notebook, boolean preview) {
-        String html = engine.process(templates.load().content(),
+    public NotebookPdf generate(NotebookContent notebook, boolean preview) {
+        NotebookTemplate template = templates.load();
+        String html = engine.process(template.content(),
                 new Context(PORTUGUESE, Map.of("notebook", notebook, "preview", preview)));
-        return toPdf(new W3CDom().fromJsoup(Jsoup.parse(html)));
+        return new NotebookPdf(toPdf(new W3CDom().fromJsoup(Jsoup.parse(html))), template.version());
     }
 
     private static byte[] toPdf(Document document) {

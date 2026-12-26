@@ -52,6 +52,15 @@ cleanup:
   # todos os dias as 3h
   cron: ${CLEANUP_CRON:0 0 3 * * *}
 
+# por omissao, o Silo do docker-compose.yml. No Amazon S3: S3_ENDPOINT vazio e S3_PATH_STYLE=false
+s3:
+  endpoint: ${S3_ENDPOINT:http://localhost:9000}
+  region: ${S3_REGION:eu-west-1}
+  bucket: ${S3_BUCKET:internship-logbook}
+  path-style: ${S3_PATH_STYLE:true}
+  access-key: ${S3_ACCESS_KEY:}
+  secret-key: ${S3_SECRET_KEY:}
+
 notebook:
   pdf:
     # quantos PDFs se geram ao mesmo tempo, e quanto tempo um pedido espera por vaga antes do 503

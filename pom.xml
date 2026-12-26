@@ -21,6 +21,7 @@
         <java.version>25</java.version>
         <jsoup.version>1.24.1</jsoup.version>
         <openhtmltopdf.version>1.2.9</openhtmltopdf.version>
+        <aws-sdk.version>2.61.4</aws-sdk.version>
     </properties>
 
     <dependencies>
@@ -76,6 +77,18 @@
             <version>${openhtmltopdf.version}</version>
         </dependency>
         <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>${aws-sdk.version}</version>
+            <exclusions>
+                <!-- so serve o cliente assincrono, que nao se usa -->
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
@@ -94,6 +107,11 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-minio</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

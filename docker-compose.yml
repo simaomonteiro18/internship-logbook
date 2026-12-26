@@ -22,5 +22,39 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  # S3 local (decisao 8): o Silo e o fork do MinIO mantido pela Pigsty, porque as imagens oficiais do MinIO foram
+  # removidas. Fixado tambem no digest, para uma imagem de terceiros nao poder mudar por baixo da mesma tag
+  silo:
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?defina S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?defina S3_SECRET_KEY}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - silo-data:/data
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # cria o bucket e termina; a aplicacao nao cria buckets
+  silo-bucket:
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    depends_on:
+      silo:
+        condition: service_healthy
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?defina S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?defina S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET:-internship-logbook}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - mcli alias set local http://silo:9000 "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" && mcli mb --ignore-existing "local/$$S3_BUCKET"
+
 volumes:
   postgres-data:
+  silo-data:

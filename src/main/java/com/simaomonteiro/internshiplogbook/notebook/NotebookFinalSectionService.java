@@ -14,13 +14,15 @@ public class NotebookFinalSectionService {
 
     private final NotebookFinalSectionRepository sections;
     private final InternshipRepository internships;
+    private final NotebookLock lock;
     private final HtmlSanitizer sanitizer;
     private final Clock clock;
 
     NotebookFinalSectionService(NotebookFinalSectionRepository sections, InternshipRepository internships,
-                                HtmlSanitizer sanitizer, Clock clock) {
+                                NotebookLock lock, HtmlSanitizer sanitizer, Clock clock) {
         this.sections = sections;
         this.internships = internships;
+        this.lock = lock;
         this.sanitizer = sanitizer;
         this.clock = clock;
     }
@@ -30,6 +32,7 @@ public class NotebookFinalSectionService {
                                      String companyDescriptionHtml, String selfAssessmentHtml) {
         Internship internship = internships.findWithLockByIdAndInternId(internshipId, internId)
                 .orElseThrow(InternshipNotFoundException::new);
+        lock.ensureOpen(internship.getId());
         Instant now = clock.instant();
         NotebookFinalSection section = sections.findByInternshipId(internship.getId())
                 .orElseGet(() -> new NotebookFinalSection(internship.getId(), now));

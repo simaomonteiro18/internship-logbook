@@ -33,8 +33,8 @@ class NotebookPdfGeneratorTest {
     void deliveredNotebookHasNeitherWatermarkNorMissingPage() {
         NotebookContent notebook = notebook(List.of(), "<p>Texto</p>");
 
-        String preview = PdfText.all(generator.generate(notebook, true));
-        String delivered = PdfText.all(generator.generate(notebook, false));
+        String preview = PdfText.all(generator.generate(notebook, true).bytes());
+        String delivered = PdfText.all(generator.generate(notebook, false).bytes());
 
         assertThat(preview).contains(WATERMARK, "O que falta", "Nada em falta.");
         assertThat(delivered).contains("Ana Silva").doesNotContain(WATERMARK, "O que falta", "Nada em falta.");
@@ -48,7 +48,7 @@ class NotebookPdfGeneratorTest {
                         LocalTime.of(17, 30), 60, 450))
                 .toList();
 
-        List<String> pages = PdfText.pages(generator.generate(notebook(days, "<p>Texto longo.</p>".repeat(200)), true));
+        List<String> pages = PdfText.pages(generator.generate(notebook(days, "<p>Texto longo.</p>".repeat(200)), true).bytes());
 
         assertThat(pages).hasSizeGreaterThan(8).allSatisfy(page -> assertThat(page).contains(WATERMARK));
         assertThat(pages.stream().filter(page -> page.contains("Entrada"))).as("cabecalho da tabela").hasSizeGreaterThan(1);
@@ -58,7 +58,7 @@ class NotebookPdfGeneratorTest {
     @Test
     void everyFontIsLiberationSansAndEmbedded() throws IOException {
         byte[] pdf = generator.generate(notebook(List.of(), "<p>Normal <b>negrito</b> <i>itálico</i> <b><i>ambos</i></b></p>"
-                + "<ul><li>Lista</li></ul>"), true);
+                + "<ul><li>Lista</li></ul>"), true).bytes();
 
         try (PDDocument document = Loader.loadPDF(pdf)) {
             for (PDPage page : document.getPages()) {
@@ -98,7 +98,7 @@ class NotebookPdfGeneratorTest {
                     """.formatted(url);
             NotebookPdfGenerator external = new NotebookPdfGenerator(() -> new NotebookTemplate(template, "teste"));
 
-            byte[] pdf = external.generate(notebook(List.of(), ""), true);
+            byte[] pdf = external.generate(notebook(List.of(), ""), true).bytes();
 
             assertThat(PdfText.all(pdf)).contains("Ana Silva", "Um");
             assertThat(requests).hasValue(0);
@@ -117,7 +117,7 @@ class NotebookPdfGeneratorTest {
         NotebookContent notebook = new NotebookContent("Escola", "Ana <b>Silva</b> & Filhos", "Oficina", "Rita", "Carla",
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 300, List.of(), List.of(), "", "", NOTHING_MISSING);
 
-        assertThat(PdfText.all(generator.generate(notebook, false))).contains("Ana <b>Silva</b> & Filhos");
+        assertThat(PdfText.all(generator.generate(notebook, false).bytes())).contains("Ana <b>Silva</b> & Filhos");
     }
 
     private static NotebookContent notebook(List<ApprovedDay> days, String text) {

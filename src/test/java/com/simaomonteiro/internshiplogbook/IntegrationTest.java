@@ -3,6 +3,7 @@ package com.simaomonteiro.internshiplogbook;
 import com.simaomonteiro.internshiplogbook.outbox.EmailSender;
 import com.simaomonteiro.internshiplogbook.outbox.OutgoingEmail;
 import com.simaomonteiro.internshiplogbook.security.TokenClaims;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -25,6 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -37,9 +39,15 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.web.client.RestClient;
+import org.testcontainers.containers.MinIOContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
 
-// um so contentor e um so contexto Spring para todos os testes de integracao
+// um so contentor de cada servico e um so contexto Spring para todos os testes de integracao
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public abstract class IntegrationTest {
 
@@ -47,8 +55,32 @@ public abstract class IntegrationTest {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16");
 
+    // o mesmo Silo do docker-compose.yml, em vez da imagem do MinIO, que foi removida
+    static final MinIOContainer SILO = new MinIOContainer(DockerImageName.parse(
+            "pgsty/silo:RELEASE.2026-12-16T00-00-00Z"
+                    + "@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f")
+            .asCompatibleSubstituteFor("minio/minio"));
+
+    static final String BUCKET = "cadernos-dos-testes";
+
+    // a aplicacao nao cria buckets, por isso criam-no os testes
     static {
         POSTGRES.start();
+        SILO.start();
+        try (S3Client s3 = s3Client()) {
+            s3.createBucket(request -> request.bucket(BUCKET));
+        }
+    }
+
+    // cliente independente do da aplicacao, para ver e alterar o que esta no bucket
+    static S3Client s3Client() {
+        return S3Client.builder()
+                .endpointOverride(URI.create(SILO.getS3URL()))
+                .region(Region.US_EAST_1)
+                .forcePathStyle(true)
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(SILO.getUserName(), SILO.getPassword())))
+                .build();
     }
 
     @DynamicPropertySource
@@ -57,6 +89,11 @@ public abstract class IntegrationTest {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("jwt.secret", () -> JWT_SECRET);
+        registry.add("s3.endpoint", SILO::getS3URL);
+        registry.add("s3.path-style", () -> true);
+        registry.add("s3.bucket", () -> BUCKET);
+        registry.add("s3.access-key", SILO::getUserName);
+        registry.add("s3.secret-key", SILO::getPassword);
         // os testes chamam os jobs diretamente; agendados, corriam a meio de um teste
         registry.add("outbox.cron", () -> "-");
         registry.add("reminders.cron", () -> "-");
@@ -105,7 +142,8 @@ public abstract class IntegrationTest {
     @BeforeEach
     void cleanDatabase() {
         jdbcTemplate.execute("TRUNCATE school, intern, school_supervisor, refresh_token, company, company_tutor, internship, "
-                + "tutor_link, hour_registry, outbox_message, job_run, weekly_activity, notebook_final_section "
+                + "tutor_link, hour_registry, outbox_message, job_run, weekly_activity, notebook_final_section, "
+                + "notebook_delivery, notebook_reopening "
                 + "RESTART IDENTITY CASCADE");
     }
 
@@ -127,9 +165,11 @@ public abstract class IntegrationTest {
         return decoder.decode(token);
     }
 
-    // nao lanca excecao em 4xx e 5xx, para os testes verem o estado da resposta
+    // nao lanca excecao em 4xx e 5xx, para os testes verem o estado da resposta. O cliente e o do JDK: o Apache
+    // HttpClient, que vem com o SDK da AWS, era o escolhido por omissao e repete sozinho um pedido que da 503
     protected RestClient api() {
         return RestClient.builder()
+                .requestFactory(new JdkClientHttpRequestFactory())
                 .baseUrl("http://localhost:" + port)
                 .defaultStatusHandler(status -> true, (request, response) -> {
                 })
