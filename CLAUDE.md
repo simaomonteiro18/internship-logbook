@@ -247,11 +247,11 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - um estagiario que acede ao estagio de outro recebe 404, e o isolamento entre escolas mantem-se;
      - os quatro endpoints respondem 403 a tokens de SUPERVISOR e de TUTOR, incluindo um tutor com o mesmo id do estagiario dono do estagio, na mesma escola: nao le nem grava o texto, e a tabela fica igual.
 
-   6.1. **Pre-visualizacao do PDF** (decisoes 6, 7 e 10 do design doc)
+   6.1. **Pre-visualizacao do PDF** (decisoes 6, 7 e 10 do design doc) - feito
    - Dependencias novas: `io.github.openhtmltopdf:openhtmltopdf-pdfbox` (1.2.9, de 18/12/2026, a mais recente com pelo menos 7 dias no Maven Central) e `org.thymeleaf:thymeleaf` (so o core, com a versao gerida pelo Spring Boot, sem o starter). Pergunta antes de acrescentar qualquer outra. O HTML do Thymeleaf passa a documento W3C com o jsoup, que ja esta no projeto (W3CDom).
    - Fonte: Liberation Sans (licenca OFL), em `src/main/resources/fonts` com o ficheiro da licenca ao lado, registada no builder a partir do classpath, para os acentos sairem sempre iguais.
    - Sem recursos externos: o gerador nao vai buscar nenhum URL. Qualquer pedido de recurso (img, link, url() no CSS) e recusado.
-   - `NotebookTemplateSource`: devolve o conteudo do template e a sua versao. A unica implementacao, `ClasspathNotebookTemplateSource`, le `src/main/resources/notebook/default-template.html`, com a versao "default-v1". O motor Thymeleaf usa um `StringTemplateResolver`, para no 6.2 o template poder vir do S3 como texto.
+   - `NotebookTemplateSource`: devolve o conteudo do template e a sua versao. A unica implementacao, `ClasspathNotebookTemplateSource`, le `src/main/resources/notebook/default-template.html`, com a versao "default-v1". O motor Thymeleaf usa um `StringTemplateResolver`, para no 6.3 o template poder vir do S3 como texto.
    - Template em portugues, so com tabelas e blocos simples (sem flexbox nem grid) e datas em dd/MM/yyyy. Tem uma variavel `preview`, que no 6.2 vai a false no caderno entregue. Por ordem:
      - capa com escola, estagiario, empresa, tutor da empresa, professor acompanhante, periodo do estagio e horas exigidas;
      - pagina do que falta, so com `preview` a true;
@@ -280,6 +280,47 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - com max-concurrent=1 e uma geracao presa no teste, o segundo pedido recebe 503 com Retry-After; quando a primeira termina, um pedido novo passa; uma geracao que falha tambem liberta a vaga;
      - um estagiario que pede o caderno de outro recebe 404; professor e tutor recebem 403; o isolamento entre escolas mantem-se.
 
-   6.2. **Entrega: S3, versoes, hash e prova por email**: upload antes da linha, versoes com SUBSTITUIDO, SHA-256, email de confirmacao pelo outbox, bloqueio do texto depois da entrega, limpeza de orfaos. MinIO em local.
+   6.2. **Entrega do caderno** (decisoes 5, 7, 8 e 9 do design doc)
+   - Dependencias novas: `software.amazon.awssdk:s3` (2.61.4, de 18/12/2026; cliente sincrono) e, nos testes, `org.testcontainers:testcontainers-minio` (versao gerida pelo Spring Boot). Pergunta antes de acrescentar qualquer outra.
+   - Em local e nos testes, o S3 e o Silo (fork do MinIO mantido pela Pigsty): `pgsty/silo`, fixado na tag `RELEASE.2026-12-16T00-00-00Z` e no digest, porque e uma imagem de terceiros. O MinIO foi arquivado e as imagens oficiais (`minio/minio` e `minio/mc`) foram removidas do Docker Hub e do quay.io. A regra dos 7 dias tambem vale para esta imagem. Em producao e o Amazon S3.
+   - `docker-compose.yml`: servico `silo` e um servico que cria o bucket, com a mesma imagem e o `mcli`. A aplicacao nao cria buckets.
+   - Endpoint, regiao, bucket e path-style vem da configuracao; as credenciais vem das variaveis de ambiente `S3_ACCESS_KEY` e `S3_SECRET_KEY`.
+   - Porta `NotebookStorage` (put e get), com a implementacao `S3NotebookStorage`. Chave dos ficheiros: `schools/{tenantId}/internships/{internshipId}/{uuid}.pdf`. Um ficheiro nunca e substituido.
+   - Migracao `V9`:
+     - `notebook_delivery` (id, tenant_id, internship_id, version, s3_key UNIQUE, sha256 com CHECK de 64 caracteres hexadecimais em minusculas, size_bytes, template_version, status ENTREGUE ou SUBSTITUIDO, delivered_at), com UNIQUE (internship_id, version), um indice unico parcial que so deixa uma ENTREGUE por estagio, e FK composta (tenant_id, internship_id);
+     - `notebook_reopening` (id, tenant_id, internship_id, delivery_id, reopened_by, reopened_at, reason NOT NULL), com UNIQUE (delivery_id) e FKs compostas para o estagio, para a entrega e para o professor;
+     - o tipo NOTEBOOK_DELIVERED no `outbox_message`.
+   - Entidades com `@TenantId`.
+   - O caderno esta bloqueado quando existe uma entrega ENTREGUE sem reabertura.
+   - `POST /api/internships/{id}/notebook/deliveries`, so para INTERN e sobre um estagio do proprio estagiario; se nao for dele, 404. Por ordem:
+     - usa o mesmo `PdfBulkhead` da pre-visualizacao;
+     - numa transacao so de leitura, verifica as condicoes: a partir do ultimo dia do estagio (`Clock`, hora de Lisboa), nada em falta (a mesma regra da pagina do que falta) e caderno nao bloqueado. Se falhar, 409 com a lista do que falta;
+     - gera o PDF com `preview` a false: sem marca de agua e sem a pagina do que falta;
+     - calcula o SHA-256 dos bytes;
+     - faz o upload fora de qualquer transacao. Se falhar, 503 com "Não foi possível guardar o caderno. Tenta outra vez.";
+     - numa transacao curta, bloqueia a linha do estagio, verifica outra vez as condicoes e que o conteudo nao mudou desde que o PDF foi gerado (409 se mudou), calcula a versao seguinte, passa a ENTREGUE anterior (se o caderno foi reaberto) a SUBSTITUIDO, grava a linha nova e grava no outbox duas mensagens NOTEBOOK_DELIVERED, uma para o estagiario e outra para o professor, com o assunto "Caderno de estágio entregue (versão N)" e o nome do estagiario, a versao, a data e hora de Lisboa e o SHA-256;
+     - se a transacao falhar ou a segunda verificacao recusar, o ficheiro fica orfao no bucket: regista a chave em WARN. O job que o apaga chega no 6.3;
+     - responde 201 com a versao, a data e o SHA-256.
+   - Endpoints do estagiario, so INTERN:
+     - `GET /api/internships/{id}/notebook/deliveries` lista as versoes (versao, estado, data e SHA-256);
+     - `GET /api/internships/{id}/notebook/deliveries/{version}/pdf` descarrega uma versao.
+   - Endpoints do professor, so SUPERVISOR e so sobre estagios em que ele e o professor acompanhante; se nao for, 404. Ficam num caminho proprio, para a regra `/api/internships/**` continuar so para INTERN:
+     - `GET /api/supervisor/internships/{id}/notebook/deliveries`;
+     - `GET /api/supervisor/internships/{id}/notebook/deliveries/{version}/pdf`;
+     - `POST /api/supervisor/internships/{id}/notebook/reopen`, com motivo obrigatorio; 409 se o caderno nao estiver bloqueado.
+   - Descarga: le do S3, recalcula o SHA-256 e compara-o com o guardado. Se nao bater certo, responde 500 sem enviar os bytes e regista um ERROR com o id da entrega. Se bater, envia `application/pdf` com `Content-Disposition: attachment` e o nome `caderno-{internshipId}-v{version}.pdf`.
+   - Bloqueio: com o caderno bloqueado, os PUT do texto e as operacoes do estagiario sobre registos de horas (criar, editar, submeter, apagar) respondem 409 com "O caderno foi entregue. Pede ao professor acompanhante para o reabrir.". As leituras e a pre-visualizacao continuam a funcionar.
+   - Criterios de aceitacao (com o Silo em Testcontainers):
+     - antes do ultimo dia do estagio da 409; com algo em falta da 409 com a lista; com tudo completo da 201 e a versao 1. O ficheiro no bucket tem o SHA-256 guardado, e o PDF entregue nao tem "PRÉ-VISUALIZAÇÃO";
+     - duas entregas ao mesmo tempo: uma da 201 e a outra 409, fica uma so linha e so ha emails de uma entrega;
+     - um upload que falha nao deixa linha nem mensagens no outbox;
+     - uma transacao que falha depois do upload nao deixa linha nem mensagens, o ficheiro fica no bucket e o estagiario pode voltar a entregar;
+     - depois da entrega, o texto e os registos de horas dao 409, e as leituras e a pre-visualizacao continuam;
+     - reabertura: um professor de outro estagio recebe 404 e o estagiario e o tutor recebem 403; sem motivo da 400, e um caderno nao entregue da 409. Depois de reabrir, a edicao volta, a entrega seguinte cria a versao 2, a versao 1 passa a SUBSTITUIDO e os dois ficheiros continuam no bucket;
+     - cada entrega grava duas mensagens NOTEBOOK_DELIVERED no outbox, com a versao, a data e o SHA-256;
+     - o estagiario e o professor descarregam bytes iguais aos guardados. Se o ficheiro for alterado no bucket, a descarga da 500 sem enviar bytes. Outra escola recebe 404;
+     - inserir duas entregas ENTREGUE para o mesmo estagio falha. As FKs compostas das duas tabelas novas estao em `CrossSchoolForeignKeysIT`.
 
-O passo 6.2 so se detalha quando chegar a vez dele.
+   6.3. **Ficheiros orfaos e templates por escola**: job que apaga os PDFs orfaos do S3 e templates do caderno por escola, lidos do S3 (`pdf_template_key`).
+
+O passo 6.3 so se detalha quando chegar a vez dele.

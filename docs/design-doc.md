@@ -12,7 +12,7 @@ O caderno de estágio é preenchido à mão: o estagiário regista as horas e as
 
 - **Tutor da empresa:** aprova ou rejeita os registos de horas, reverte com motivo um registo já aprovado e preenche a ficha de avaliação. Entra por um link enviado por email, sem conta.
 
-- **Professor acompanhante:** acompanha os estagiários da sua escola, avalia o relatório e recebe a confirmação de cada entrega. Entra com email e palavra-passe.
+- **Professor acompanhante:** acompanha os estagiários da sua escola, avalia o relatório, recebe a confirmação de cada entrega e, se for preciso corrigir, reabre com motivo um caderno já entregue. Entra com email e palavra-passe.
 
 # Âmbito
 
@@ -74,6 +74,9 @@ erDiagram
   Internship ||--o| NotebookFinalSection : tem
   Internship ||--o{ Evaluation : tem
   Internship ||--o{ NotebookDelivery : tem
+  Internship ||--o{ NotebookReopening : tem
+  NotebookDelivery ||--o| NotebookReopening : "reaberta por"
+  SchoolSupervisor ||--o{ NotebookReopening : reabre
 
   School {
     bigint id PK
@@ -157,12 +160,21 @@ erDiagram
   NotebookDelivery {
     bigint id PK
     bigint internship_id FK
-    int version
-    string s3_key
-    string sha256
+    int version "UK com internship_id"
+    string s3_key "UK"
+    string sha256 "64 caracteres hexadecimais"
+    bigint size_bytes
     string template_version
-    string status "ENTREGUE ou SUBSTITUIDO"
+    string status "ENTREGUE (uma por estagio) ou SUBSTITUIDO"
     timestamp delivered_at
+  }
+  NotebookReopening {
+    bigint id PK
+    bigint internship_id FK
+    bigint delivery_id FK "UK"
+    bigint reopened_by FK "professor acompanhante"
+    timestamp reopened_at
+    string reason
   }
   OutboxMessage {
     uuid id PK "vai no Message-ID"
@@ -189,6 +201,8 @@ erDiagram
 - WeeklyActivity guarda a descrição e a reflexão da semana, já sanitizadas. Não tem estados porque o texto não é validado todas as semanas: pode ser editado até à entrega e é avaliado pelo professor acompanhante na avaliação final.
 
 - NotebookFinalSection guarda a caracterização da empresa e a autoavaliação, escritas uma vez no fim do estágio (uma linha por estágio, internship_id único). Ficou numa tabela própria e não em colunas do Internship porque o Internship é criado pela escola e quase não muda, enquanto este texto é do estagiário e é editado até à entrega. Não ficou na Evaluation porque essa tabela guarda notas dadas pelos avaliadores, e a caracterização da empresa não é uma avaliação.
+
+- NotebookReopening guarda quem reabriu um caderno entregue, quando e porquê (decisão 7). O caderno está bloqueado quando existe uma NotebookDelivery ENTREGUE sem reabertura.
 
 - OutboxMessage e JobRun são tabelas técnicas, sem relações com o resto do modelo (decisão 5).
 
@@ -402,7 +416,7 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 **Decisão:** O caderno é um template HTML preenchido com Thymeleaf e convertido em PDF com o OpenHTMLtoPDF (licença LGPL).
 
-- Até ao passo 6.2 há um só template, dentro do jar, lido através da interface NotebookTemplateSource. No 6.2 entra a implementação que o vai buscar ao S3 quando a escola tem pdf_template_key.
+- Até ao passo 6.3 há um só template, dentro do jar, lido através da interface NotebookTemplateSource. No 6.3 entra a implementação que o vai buscar ao S3 quando a escola tem pdf_template_key.
 
 - A pré-visualização mostra o mesmo que o caderno entregue (só horas aprovadas), com "PRÉ-VISUALIZAÇÃO" em marca de água em cada página e, logo a seguir à capa, uma página com o que falta: registos por validar e rejeitados, rascunhos, semanas sem descrição e parte final por escrever.
 
@@ -430,13 +444,17 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - É preciso guardar a versão do template usada em cada PDF (template_version no NotebookDelivery), para saber com que layout foi gerado.
 
-- Até ao passo 6.2, todas as escolas usam o mesmo caderno.
+- Até ao passo 6.3, todas as escolas usam o mesmo caderno.
 
 - No pico do fim do estágio, alguns pedidos recebem 503 e têm de ser repetidos.
 
 ## 7. PDF entregue imutável, com versões e hash
 
 **Decisão:** Durante o estágio, a pré-visualização é gerada na hora, sem guardar nada. Na entrega gera-se uma versão fixa e guarda-se o ficheiro e o SHA-256 dos seus bytes. Uma correção depois da entrega cria uma versão nova, e a anterior passa a SUBSTITUIDO.
+
+- Só se entrega com nada em falta, com a mesma regra da página do que falta da pré-visualização (decisão 6), e a partir do último dia do estágio.
+
+- Depois da entrega, o texto e os registos de horas ficam bloqueados. Só o professor acompanhante reabre o caderno, com motivo, e a entrega seguinte cria a versão nova e passa a anterior a SUBSTITUIDO.
 
 **Porquê:**
 
@@ -460,13 +478,19 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - Cada versão ocupa espaço no S3 para sempre (cerca de 13,5 GB em 3 anos, pelos volumes acima).
 
-- Corrigir passa a ser criar uma versão nova, em vez de editar.
+- Corrigir passa a ser criar uma versão nova, em vez de editar, e depende de o professor acompanhante reabrir o caderno.
+
+- Um tutor que não valida bloqueia a entrega: enquanto houver um registo por validar, há algo em falta.
 
 - A prova fora do sistema depende de o email sair mesmo: um email FAILED no outbox (decisão 5) deixa essa entrega sem prova externa.
 
 ## 8. Armazenamento dos PDFs entregues
 
 **Decisão:** O PDF fica armazenado no Amazon S3, e a base de dados guarda só a chave do ficheiro.
+
+- O PDF é descarregado pela API, que lê o ficheiro do S3 e verifica o SHA-256 antes de o enviar. O bucket é privado e não há URLs pré-assinados.
+
+- Em local e nos testes, o S3 é o Silo (fork do MinIO mantido pela Pigsty). O projeto MinIO foi arquivado e as imagens oficiais foram removidas; como a do Silo é de terceiros, fica fixada na tag e no digest. Em produção é o Amazon S3.
 
 **Porquê:**
 
@@ -483,6 +507,8 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 **Custo:**
 
 - Mais um serviço externo: criar o bucket, gerir as credenciais e pagar o armazenamento.
+
+- Os bytes de cada descarga passam pelo servidor, em vez de irem diretamente do S3 para o browser.
 
 - Duas escritas em sistemas diferentes (S3 e base de dados) que não partilham uma transação, o que obriga à decisão 9.
 
