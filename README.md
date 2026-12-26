@@ -48,6 +48,33 @@ As migrações Flyway correm no arranque. Os emails saem pelo outbox, a cada min
 curl http://localhost:8080/actuator/health
 ```
 
+## Dar um template a uma escola
+
+Sem template próprio, a escola usa o do jar (`src/main/resources/notebook/default-template.html`), que é o melhor ponto de partida para um novo. O ficheiro tem de estar em UTF-8 e só pode usar CSS antigo (tabelas e blocos simples) e a fonte Liberation Sans. Não pode ter imagens nem outros recursos: o gerador recusa-os todos.
+
+Estes passos são feitos à mão pelo Simão. No exemplo, a escola é a 1 e o ficheiro é `caderno.html`, na pasta atual.
+
+1. Enviar o ficheiro para `templates/school-{id}/{nome}.html`, com o `mcli` que vem na imagem do Silo:
+
+   ```bash
+   docker compose exec -T silo sh -c 'mcli alias set local http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && mcli pipe local/internship-logbook/templates/school-1/caderno-v1.html' < caderno.html
+   ```
+
+   No Amazon S3 é o mesmo com um alias para o S3: `mcli cp caderno.html {alias}/{bucket}/templates/school-1/caderno-v1.html`.
+
+2. Confirmar na base de dados que a escola é a certa e só depois gravar a chave:
+
+   ```sql
+   SELECT id, name, pdf_template_key FROM school WHERE id = 1;
+   UPDATE school SET pdf_template_key = 'templates/school-1/caderno-v1.html' WHERE id = 1;
+   ```
+
+3. Abrir a pré-visualização do caderno de um estagiário dessa escola (`GET /api/internships/{id}/notebook/preview`) e ver se o PDF sai com o template novo.
+
+Se a pré-visualização der 503 com "Não foi possível carregar o modelo do caderno da tua escola", o ficheiro não existe nessa chave ou tem um erro, e o log tem um ERROR com a escola e a chave. Enquanto não for corrigido, a escola não consegue entregar cadernos. Para voltar ao template do jar, grava-se `pdf_template_key = NULL`.
+
+Para mudar um template, envia-se um ficheiro com outro nome (`caderno-v2.html`) e muda-se a chave. Os antigos nunca se apagam: o `template_version` de cada entrega é o SHA-256 do template usado, e é o ficheiro antigo que mostra com que layout o PDF foi gerado.
+
 ## Testes
 
 ```bash

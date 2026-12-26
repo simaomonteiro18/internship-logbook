@@ -71,6 +71,12 @@ class NotebookPdfGeneratorTest {
         }
     }
 
+    // o hash do template e a versao das entregas, por isso nao pode depender do sistema em que o jar foi feito
+    @Test
+    void jarTemplateHasTheSameLineEndingsEverywhere() {
+        assertThat(new ClasspathNotebookTemplateSource().load(1).content()).doesNotContain("\r");
+    }
+
     // SSRF: nem um template com recursos externos faz o servidor ir busca-los (decisao 10)
     @Test
     void templateWithExternalResourcesMakesNoRequest() throws IOException {
@@ -96,7 +102,7 @@ class NotebookPdfGeneratorTest {
                     <body><p th:text="${notebook.internName}"></p><img src="%1$s/foto.png"/><ul><li>Um</li></ul>
                     <object data="%1$s/objeto.pdf" type="application/pdf"></object></body></html>
                     """.formatted(url);
-            NotebookPdfGenerator external = new NotebookPdfGenerator(() -> new NotebookTemplate(template, "teste"));
+            NotebookPdfGenerator external = new NotebookPdfGenerator(schoolId -> new NotebookTemplate(template, null));
 
             byte[] pdf = external.generate(notebook(List.of(), ""), true).bytes();
 
@@ -114,14 +120,14 @@ class NotebookPdfGeneratorTest {
     // o nome entra com th:text: marcacao num nome aparece como texto, nao como HTML
     @Test
     void namesAreEscaped() {
-        NotebookContent notebook = new NotebookContent("Escola", "Ana <b>Silva</b> & Filhos", "Oficina", "Rita", "Carla",
+        NotebookContent notebook = new NotebookContent(1, "Escola", "Ana <b>Silva</b> & Filhos", "Oficina", "Rita", "Carla",
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 300, List.of(), List.of(), "", "", NOTHING_MISSING);
 
         assertThat(PdfText.all(generator.generate(notebook, false).bytes())).contains("Ana <b>Silva</b> & Filhos");
     }
 
     private static NotebookContent notebook(List<ApprovedDay> days, String text) {
-        return new NotebookContent("Escola A", "Ana Silva", "Oficina Lda", "Rita Gomes", "Carla Sousa",
+        return new NotebookContent(1, "Escola A", "Ana Silva", "Oficina Lda", "Rita Gomes", "Carla Sousa",
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 18), 300, days,
                 List.of(new Week(LocalDate.of(2026, 9, 7), text, text)), text, text, NOTHING_MISSING);
     }

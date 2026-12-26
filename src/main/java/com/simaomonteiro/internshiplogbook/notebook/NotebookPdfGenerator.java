@@ -12,10 +12,13 @@ import java.util.Locale;
 import java.util.Map;
 import org.jsoup.Jsoup;
 import org.jsoup.helper.W3CDom;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
+import org.thymeleaf.exceptions.TemplateEngineException;
 import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.templateresolver.StringTemplateResolver;
 import org.w3c.dom.Document;
@@ -25,6 +28,7 @@ public class NotebookPdfGenerator {
 
     static final String FONT_FAMILY = "Liberation Sans";
 
+    private static final Logger log = LoggerFactory.getLogger(NotebookPdfGenerator.class);
     private static final Locale PORTUGUESE = Locale.of("pt", "PT");
 
     static {
@@ -43,10 +47,22 @@ public class NotebookPdfGenerator {
     }
 
     public NotebookPdf generate(NotebookContent notebook, boolean preview) {
-        NotebookTemplate template = templates.load();
-        String html = engine.process(template.content(),
-                new Context(PORTUGUESE, Map.of("notebook", notebook, "preview", preview)));
+        NotebookTemplate template = templates.load(notebook.schoolId());
+        String html = fill(template, notebook, preview);
         return new NotebookPdf(toPdf(new W3CDom().fromJsoup(Jsoup.parse(html))), template.version());
+    }
+
+    private String fill(NotebookTemplate template, NotebookContent notebook, boolean preview) {
+        try {
+            return engine.process(template.content(),
+                    new Context(PORTUGUESE, Map.of("notebook", notebook, "preview", preview)));
+        } catch (TemplateEngineException e) {
+            if (template.s3Key() == null) {
+                throw e;
+            }
+            log.error("O template da escola {} tem um erro: {}", notebook.schoolId(), template.s3Key(), e);
+            throw NotebookUnavailableException.onTemplate(e);
+        }
     }
 
     private static byte[] toPdf(Document document) {

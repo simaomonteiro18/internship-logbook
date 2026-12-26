@@ -5,9 +5,6 @@ import com.simaomonteiro.internshiplogbook.internship.InternshipRepository;
 import com.simaomonteiro.internshiplogbook.notebook.NotebookDeliveryRecorder.Deliverable;
 import com.simaomonteiro.internshiplogbook.storage.NotebookStorage;
 import com.simaomonteiro.internshiplogbook.storage.NotebookStorageException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -74,7 +71,7 @@ public class NotebookDeliveryService {
 
     private StoredNotebook upload(long tenantId, long internshipId, NotebookPdf pdf) {
         String key = "schools/%d/internships/%d/%s.pdf".formatted(tenantId, internshipId, UUID.randomUUID());
-        String sha256 = sha256Hex(pdf.bytes());
+        String sha256 = Sha256.hex(pdf.bytes());
         try {
             storage.put(key, pdf.bytes());
         } catch (NotebookStorageException e) {
@@ -100,7 +97,7 @@ public class NotebookDeliveryService {
             log.error("O ficheiro da entrega {} nao existe no S3: {}", delivery.getId(), delivery.getS3Key());
             throw new NotebookCorruptedException();
         }
-        String sha256 = sha256Hex(pdf.get());
+        String sha256 = Sha256.hex(pdf.get());
         if (!sha256.equals(delivery.getSha256())) {
             log.error("O ficheiro da entrega {} foi alterado no S3: {} tem o SHA-256 {} e o guardado e {}",
                     delivery.getId(), delivery.getS3Key(), sha256, delivery.getSha256());
@@ -116,13 +113,5 @@ public class NotebookDeliveryService {
     private Internship internshipOfSupervisor(long supervisorId, long internshipId) {
         return internships.findByIdAndSupervisorId(internshipId, supervisorId)
                 .orElseThrow(InternshipNotFoundException::new);
-    }
-
-    private static String sha256Hex(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

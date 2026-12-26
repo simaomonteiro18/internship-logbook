@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.simaomonteiro.internshiplogbook.auth.IssuedTutorLink;
 import com.simaomonteiro.internshiplogbook.auth.TutorLinkService;
 import com.simaomonteiro.internshiplogbook.company.CompanyTutorRepository;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -17,12 +19,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestClient;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
@@ -172,6 +176,22 @@ abstract class NotebookDeliveryTestBase extends IntegrationTest {
 
     static List<String> keys() {
         return s3.listObjectsV2(request -> request.bucket(BUCKET)).contents().stream().map(S3Object::key).toList();
+    }
+
+    static void putTemplate(String key, byte[] content) {
+        s3.putObject(request -> request.bucket(BUCKET).key(key), RequestBody.fromBytes(content));
+    }
+
+    void useTemplate(long schoolId, String key) {
+        jdbcTemplate.update("UPDATE school SET pdf_template_key = ? WHERE id = ?", key, schoolId);
+    }
+
+    static String jarTemplateSha256() {
+        try {
+            return sha256Hex(new ClassPathResource("notebook/default-template.html").getContentAsByteArray());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     static byte[] file(String key) {

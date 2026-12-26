@@ -1,2 +1,5 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+# o hash deste ficheiro e o template_version das entregas: com CRLF num jar feito em Windows, o mesmo template tinha
+# duas versoes
+/src/main/resources/notebook/*.html text eol=lf

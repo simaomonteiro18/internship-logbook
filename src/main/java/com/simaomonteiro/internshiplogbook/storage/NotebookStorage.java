@@ -2,8 +2,9 @@ package com.simaomonteiro.internshiplogbook.storage;
 
 import java.util.Optional;
 
-// onde ficam os PDFs entregues (decisao 8). Chama-se sempre fora de uma transacao: um S3 lento prenderia uma ligacao do
-// pool (decisao 9). Uma falha do armazenamento lanca NotebookStorageException
+// onde ficam os PDFs entregues (decisao 8), em schools/, e os templates das escolas (decisao 6), em templates/.
+// Chama-se sempre fora de uma transacao: um S3 lento prenderia uma ligacao do pool (decisao 9). Uma falha do
+// armazenamento lanca NotebookStorageException
 public interface NotebookStorage {
 
     // nunca substitui um ficheiro: uma chave que ja existe e uma falha

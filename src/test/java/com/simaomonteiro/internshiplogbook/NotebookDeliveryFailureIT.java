@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 
 import com.simaomonteiro.internshiplogbook.outbox.Outbox;
 import com.simaomonteiro.internshiplogbook.storage.NotebookStorage;
@@ -128,6 +129,24 @@ class NotebookDeliveryFailureIT extends NotebookDeliveryTestBase {
         assertThat(deliveryRows()).isEmpty();
         assertThat(outboxCount()).isZero();
         assertOrphanIsLogged(output, keys().getFirst());
+    }
+
+    @Test
+    void templateThatCannotBeReadFromS3Gives503AndIsNeverReplacedByTheOneInTheJar(CapturedOutput output) {
+        String key = "templates/school-" + schoolA + "/caderno.html";
+        useTemplate(schoolA, key);
+        doThrow(new NotebookStorageException("falha de teste", null)).when(storage).get(key);
+
+        ResponseEntity<Map<String, Object>> response = deliver();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getBody().get("detail"))
+                .isEqualTo("Não foi possível carregar o modelo do caderno da tua escola. Tenta mais tarde.");
+        assertThat(deliveryRows()).isEmpty();
+        assertThat(outboxCount()).isZero();
+        assertThat(keys()).isEmpty();
+        assertThat(output.getOut().lines().filter(line -> line.contains("ERROR")))
+                .anyMatch(line -> line.contains("escola " + schoolA) && line.contains(key));
     }
 
     private String orphan() {
