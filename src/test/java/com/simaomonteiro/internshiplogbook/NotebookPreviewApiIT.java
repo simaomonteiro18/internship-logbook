@@ -126,7 +126,8 @@ class NotebookPreviewApiIT extends IntegrationTest {
                 "Registos de horas rejeitados", "08/09/2026",
                 "Rascunhos por submeter", "Número de rascunhos: 2",
                 "Semanas sem descrição", "31/08/2026 a 06/09/2026", "14/09/2026 a 20/09/2026",
-                "Parte final por escrever", "Autoavaliação");
+                "Parte final por escrever", "Autoavaliação",
+                "Faltam 292 h 30 min aprovadas para as 300 exigidas.");
     }
 
     @Test
@@ -144,6 +145,7 @@ class NotebookPreviewApiIT extends IntegrationTest {
             insertWeek(week, "<p>Trabalho</p>", "");
         }
         insertFinalSection("<p>Oficina</p>", "<p>Cumpri</p>");
+        jdbcTemplate.update("UPDATE internship SET required_hours = 7 WHERE id = ?", anaInternship);
 
         assertThat(PdfText.pages(pdf()).get(1).lines().map(String::strip).filter(line -> !line.isEmpty()))
                 .containsExactly("PRÉ-VISUALIZAÇÃO", "O que falta", "Nada em falta.");

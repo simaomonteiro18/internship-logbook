@@ -17,6 +17,7 @@
         .section { page-break-before: always; }
         .week { margin-bottom: 8mm; }
         .empty { color: #666666; font-style: italic; }
+        .warning { margin-top: 6mm; padding: 3mm 4mm; border: 1pt solid #c08a00; background-color: #fff6dd; page-break-inside: avoid; }
         .school { font-size: 14pt; margin-bottom: 18mm; }
         .cover th { width: 55mm; text-align: left; vertical-align: top; padding: 2mm 4mm 2mm 0; }
         .cover td { padding: 2mm 0; }
@@ -80,6 +81,7 @@
             <li th:if="${missing.selfAssessment}">Autoavaliação</li>
         </ul>
     </div>
+    <div class="warning" th:if="${notebook.hoursShort}" th:text="${notebook.hoursShortWarning}"></div>
 </div>
 
 <div class="section">

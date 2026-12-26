@@ -55,7 +55,27 @@ public record NotebookContent(
     }
 
     public String approvedTotal() {
-        return hoursAndMinutes(approvedDays.stream().mapToLong(ApprovedDay::workedMinutes).sum());
+        return hoursAndMinutes(approvedMinutes());
+    }
+
+    // um aviso, e nao uma coisa em falta: esta fora do Missing para nao entrar na regra de entrega nem na lista do 409,
+    // porque um defice pode ser justificado (decisao 7)
+    public boolean hoursShort() {
+        return shortfallMinutes() > 0;
+    }
+
+    public String hoursShortWarning() {
+        long minutes = shortfallMinutes() % 60;
+        String shortfall = shortfallMinutes() / 60 + " h" + (minutes == 0 ? "" : " " + minutes + " min");
+        return "Faltam " + shortfall + " aprovadas para as " + requiredHours + " exigidas.";
+    }
+
+    private long shortfallMinutes() {
+        return requiredHours * 60L - approvedMinutes();
+    }
+
+    private long approvedMinutes() {
+        return approvedDays.stream().mapToLong(ApprovedDay::workedMinutes).sum();
     }
 
     private static String hoursAndMinutes(long minutes) {

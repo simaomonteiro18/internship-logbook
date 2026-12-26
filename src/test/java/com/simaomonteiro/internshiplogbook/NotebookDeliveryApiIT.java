@@ -76,6 +76,27 @@ class NotebookDeliveryApiIT extends NotebookDeliveryTestBase {
         assertThat(keys()).isEmpty();
     }
 
+    // o defice de horas e so um aviso: o caderno da Ana tem 7h30 aprovadas e o estagio exige 100
+    @Test
+    void hoursShortfallIsOnlyAWarningAndDoesNotStopTheDelivery() {
+        assertThat(missingPage()).containsExactly("PRÉ-VISUALIZAÇÃO", "O que falta", "Nada em falta.",
+                "Faltam 92 h 30 min aprovadas para as 100 exigidas.");
+
+        assertThat(deliver().getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(PdfText.all(file(keys().getFirst()))).doesNotContain("Faltam");
+    }
+
+    @Test
+    void warningDisappearsWhenTheApprovedHoursReachTheRequiredOnes() {
+        jdbcTemplate.update("UPDATE hour_registry SET break_minutes = 30");
+        jdbcTemplate.update("UPDATE internship SET required_hours = 9");
+        assertThat(missingPage()).contains("Faltam 1 h aprovadas para as 9 exigidas.");
+
+        jdbcTemplate.update("UPDATE internship SET required_hours = 8");
+        assertThat(missingPage()).as("exatamente as horas exigidas")
+                .containsExactly("PRÉ-VISUALIZAÇÃO", "O que falta", "Nada em falta.");
+    }
+
     // entrega
 
     @Test
@@ -367,6 +388,11 @@ class NotebookDeliveryApiIT extends NotebookDeliveryTestBase {
                     (tenant_id, internship_id, version, s3_key, sha256, size_bytes, template_version, status, delivered_at)
                 VALUES (?, ?, ?, ?, ?, 1000, 'default-v1', ?, now())
                 """, schoolA, internship, version, key, sha256, status);
+    }
+
+    private List<String> missingPage() {
+        byte[] preview = download(ana, "/api/internships/" + internship + "/notebook/preview").getBody();
+        return PdfText.pages(preview).get(1).lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
     }
 
     private ResponseEntity<Map<String, Object>> reverse(long registryId, String token) {
