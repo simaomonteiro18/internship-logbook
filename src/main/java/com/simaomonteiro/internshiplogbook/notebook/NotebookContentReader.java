@@ -77,6 +77,7 @@ public class NotebookContentReader {
                 .map(this::cleanText).orElse("");
 
         return new NotebookContent(
+                internship.getTenantId(),
                 intern.getSchool().getName(),
                 intern.getName(),
                 companies.findById(internship.getCompanyId()).orElseThrow().getName(),

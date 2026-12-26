@@ -1,7 +1,7 @@
 package com.simaomonteiro.internshiplogbook.notebook;
 
-// de onde vem o HTML do caderno; no passo 6.3 entra a implementacao que o vai buscar ao S3 (decisao 6)
+// de onde vem o HTML do caderno de cada escola (decisao 6)
 public interface NotebookTemplateSource {
 
-    NotebookTemplate load();
+    NotebookTemplate load(long schoolId);
 }

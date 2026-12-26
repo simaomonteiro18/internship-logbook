@@ -1,5 +1,6 @@
 package com.simaomonteiro.internshiplogbook.storage;
 
+import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.exception.SdkException;
@@ -39,6 +40,28 @@ class S3NotebookStorage implements NotebookStorage {
             return Optional.empty();
         } catch (SdkException e) {
             throw new NotebookStorageException("Falha ao ler " + key + " do S3", e);
+        }
+    }
+
+    // o paginador pede as paginas seguintes a medida que se le: cada resposta do S3 traz no maximo 1000 ficheiros. O
+    // toList() tem de ficar dentro do try, porque e ele que faz os pedidos
+    @Override
+    public List<StoredFile> list(String prefix) {
+        try {
+            return s3.listObjectsV2Paginator(request -> request.bucket(bucket).prefix(prefix)).contents().stream()
+                    .map(object -> new StoredFile(object.key(), object.lastModified()))
+                    .toList();
+        } catch (SdkException e) {
+            throw new NotebookStorageException("Falha ao listar " + prefix + " no S3", e);
+        }
+    }
+
+    @Override
+    public void delete(String key) {
+        try {
+            s3.deleteObject(request -> request.bucket(bucket).key(key));
+        } catch (SdkException e) {
+            throw new NotebookStorageException("Falha ao apagar " + key + " do S3", e);
         }
     }
 }

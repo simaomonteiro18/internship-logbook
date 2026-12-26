@@ -33,15 +33,19 @@ class NotebookPreviewCapacityIT extends IntegrationTest {
     static final class ControlledTemplateSource implements NotebookTemplateSource {
 
         private final NotebookTemplateSource real = new ClasspathNotebookTemplateSource();
-        private volatile Supplier<NotebookTemplate> behaviour = real::load;
+        private volatile Supplier<NotebookTemplate> behaviour = this::fromJar;
 
         @Override
-        public NotebookTemplate load() {
+        public NotebookTemplate load(long schoolId) {
             return behaviour.get();
         }
 
+        private NotebookTemplate fromJar() {
+            return real.load(1);
+        }
+
         void normal() {
-            behaviour = real::load;
+            behaviour = this::fromJar;
         }
 
         void failing() {
@@ -60,7 +64,7 @@ class NotebookPreviewCapacityIT extends IntegrationTest {
                 } catch (InterruptedException e) {
                     throw new IllegalStateException(e);
                 }
-                return real.load();
+                return fromJar();
             };
         }
     }

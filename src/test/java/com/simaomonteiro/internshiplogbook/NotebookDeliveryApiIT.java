@@ -119,7 +119,7 @@ class NotebookDeliveryApiIT extends NotebookDeliveryTestBase {
                 .containsEntry("s3_key", key)
                 .containsEntry("sha256", sha256Hex(pdf))
                 .containsEntry("size_bytes", (long) pdf.length)
-                .containsEntry("template_version", "default-v1")
+                .containsEntry("template_version", jarTemplateSha256())
                 .containsEntry("status", "ENTREGUE"));
         assertThat(PdfText.all(pdf)).contains("Ana Conceição", "02/09/2026", "Trabalho da semana", "Cumpri")
                 .doesNotContain("PRÉ-VISUALIZAÇÃO", "O que falta");

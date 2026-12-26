@@ -18,6 +18,10 @@ public class School {
     @Column(nullable = false)
     private String name;
 
+    // a chave no S3 do template do caderno; null usa o do jar (decisao 6)
+    @Column(name = "pdf_template_key")
+    private String pdfTemplateKey;
+
     protected School() {
     }
 
@@ -31,5 +35,9 @@ public class School {
 
     public String getName() {
         return name;
+    }
+
+    public String getPdfTemplateKey() {
+        return pdfTemplateKey;
     }
 }

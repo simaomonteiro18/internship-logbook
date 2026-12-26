@@ -66,6 +66,11 @@ notebook:
     # quantos PDFs se geram ao mesmo tempo, e quanto tempo um pedido espera por vaga antes do 503
     max-concurrent: 4
     acquire-timeout: 5s
+  orphans:
+    # todas as noites as 3h30, hora de Lisboa; "-" desliga o job
+    cron: ${NOTEBOOK_ORPHANS_CRON:0 30 3 * * *}
+    # com mais orfaos do que isto, o job nao apaga nada e regista um ERROR
+    max-per-run: 20
 
 logging:
   level:

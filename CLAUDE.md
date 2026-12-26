@@ -280,7 +280,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - com max-concurrent=1 e uma geracao presa no teste, o segundo pedido recebe 503 com Retry-After; quando a primeira termina, um pedido novo passa; uma geracao que falha tambem liberta a vaga;
      - um estagiario que pede o caderno de outro recebe 404; professor e tutor recebem 403; o isolamento entre escolas mantem-se.
 
-   6.2. **Entrega do caderno** (decisoes 5, 7, 8 e 9 do design doc)
+   6.2. **Entrega do caderno** (decisoes 5, 7, 8 e 9 do design doc) - feito
    - Dependencias novas: `software.amazon.awssdk:s3` (2.61.4, de 18/12/2026; cliente sincrono) e, nos testes, `org.testcontainers:testcontainers-minio` (versao gerida pelo Spring Boot). Pergunta antes de acrescentar qualquer outra.
    - Em local e nos testes, o S3 e o Silo (fork do MinIO mantido pela Pigsty): `pgsty/silo`, fixado na tag `RELEASE.2026-12-16T00-00-00Z` e no digest, porque e uma imagem de terceiros. O MinIO foi arquivado e as imagens oficiais (`minio/minio` e `minio/mc`) foram removidas do Docker Hub e do quay.io. A regra dos 7 dias tambem vale para esta imagem. Em producao e o Amazon S3.
    - `docker-compose.yml`: servico `silo` e um servico que cria o bucket, com a mesma imagem e o `mcli`. A aplicacao nao cria buckets.
@@ -325,6 +325,28 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - o estagiario e o professor descarregam bytes iguais aos guardados. Se o ficheiro for alterado no bucket, a descarga da 500 sem enviar bytes. Outra escola recebe 404;
      - inserir duas entregas ENTREGUE para o mesmo estagio falha. As FKs compostas das duas tabelas novas estao em `CrossSchoolForeignKeysIT`.
 
-   6.3. **Ficheiros orfaos e templates por escola**: job que apaga os PDFs orfaos do S3 e templates do caderno por escola, lidos do S3 (`pdf_template_key`).
-
-O passo 6.3 so se detalha quando chegar a vez dele.
+   6.3. **Ficheiros orfaos e templates por escola** (decisoes 6 e 9 do design doc)
+   - Sem dependencias novas. Pergunta antes de acrescentar qualquer uma.
+   - `NotebookStorage` ganha `list(prefix)`, que devolve a chave e o LastModified de cada objeto, com paginacao, e `delete(key)`.
+   - Templates:
+     - Migracao `V10`: coluna `pdf_template_key` (NULL) na tabela `school`, com um CHECK de que comeca por "templates/".
+     - O `NotebookTemplateSource` passa a receber a escola. Com `pdf_template_key`, le o template do S3; sem chave, usa o do jar.
+     - A versao do template (`template_version` da entrega) e o SHA-256 do conteudo em UTF-8, em hexadecimal e em minusculas, tambem para o do jar. As entregas antigas mantem o valor que ja tem.
+     - Qualquer falha (chave sem ficheiro, S3 em baixo, template que o Thymeleaf nao consegue processar) da 503 com "Não foi possível carregar o modelo do caderno da tua escola. Tenta mais tarde." e um ERROR com o id da escola e a chave. Nunca se usa o template do jar no lugar do da escola.
+     - Na entrega, o template e carregado antes do upload.
+     - Nao ha cache: cada PDF le o template do S3.
+     - README: os passos para dar um template a uma escola. O ficheiro vai para `templates/school-{id}/{nome}.html` com o `mcli`, e a chave e gravada com um SELECT seguido de um UPDATE a escola, feitos pelo Simao. No fim, confirma-se na pre-visualizacao.
+   - Job dos orfaos (`@Scheduled` todas as noites as 03:30, hora de Lisboa; cron configuravel, desligado nos testes, que chamam o job diretamente):
+     - `pg_try_advisory_lock` com o `AdvisoryLock` que ja existe, com outra chave;
+     - lista os objetos com o prefixo `schools/` e nunca toca em `templates/`;
+     - candidatos sao os objetos com LastModified ha mais de 24 horas, segundo o `Clock`;
+     - procura as chaves dos candidatos em `notebook_delivery.s3_key`, com uma consulta nova no pacote `crosstenant` (a sexta que atravessa escolas), documentada no package-info;
+     - orfaos sao os candidatos sem linha. Se forem mais do que `notebook.orphans.max-per-run` (por omissao 20), nao apaga nada e regista um ERROR com o numero. Senao, apaga-os e regista em INFO o numero e as chaves.
+   - Criterios de aceitacao:
+     - uma escola sem chave usa o template do jar, e o template_version de uma entrega nova e o SHA-256 desse template;
+     - uma escola com chave usa o seu template (com um texto que so ele tem a aparecer no PDF), e o template_version e o SHA-256 desse conteudo. Se o ficheiro for substituido na mesma chave, a entrega seguinte usa o conteudo novo e tem outra versao;
+     - uma chave sem ficheiro e um template com erro dao 503 na pre-visualizacao e na entrega, sem linha nova, sem ficheiro novo no bucket e sem mensagens no outbox. Nunca aparece o template do jar;
+     - o template da escola A nao e usado pela escola B;
+     - o job apaga um orfao com mais de 24 horas, mantem um ficheiro com linha, mantem um orfao com menos de 24 horas e nao toca em `templates/`;
+     - com o limite a 20, 21 orfaos nao apagam nada e registam um ERROR, e 20 orfaos sao apagados;
+     - duas execucoes ao mesmo tempo: so uma trabalha.

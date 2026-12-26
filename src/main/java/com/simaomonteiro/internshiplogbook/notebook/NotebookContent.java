@@ -7,6 +7,7 @@ import java.util.List;
 // tudo o que o template mostra, ja fora da base de dados: o PDF e gerado sem ligacao nenhuma aberta. E public porque o
 // template le estes valores por reflexao. Os textos *Html vem do HtmlSanitizer
 public record NotebookContent(
+        long schoolId,
         String schoolName,
         String internName,
         String companyName,
