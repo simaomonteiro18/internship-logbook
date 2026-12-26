@@ -98,6 +98,7 @@ public abstract class IntegrationTest {
         registry.add("outbox.cron", () -> "-");
         registry.add("reminders.cron", () -> "-");
         registry.add("cleanup.cron", () -> "-");
+        registry.add("notebook.orphans.cron", () -> "-");
     }
 
     @Value("${local.server.port}")
