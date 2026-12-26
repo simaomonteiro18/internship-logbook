@@ -416,7 +416,13 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 **Decisão:** O caderno é um template HTML preenchido com Thymeleaf e convertido em PDF com o OpenHTMLtoPDF (licença LGPL).
 
-- Até ao passo 6.3 há um só template, dentro do jar, lido através da interface NotebookTemplateSource. No 6.3 entra a implementação que o vai buscar ao S3 quando a escola tem pdf_template_key.
+- Uma escola com pdf_template_key usa o seu template, lido do S3; uma escola sem chave usa o template que vem dentro do jar. Os dois são lidos através da interface NotebookTemplateSource, que recebe a escola.
+
+- O template_version de cada entrega é o SHA-256 do conteúdo do template usado, também para o template do jar. As entregas antigas mantêm o valor que já têm.
+
+- Se o template da escola não carregar (chave sem ficheiro, S3 em baixo ou template com erro), a pré-visualização e a entrega dão 503. Nunca se usa o template do jar no seu lugar.
+
+- Não há cache: cada PDF lê o template do S3.
 
 - A pré-visualização mostra o mesmo que o caderno entregue (só horas aprovadas), com "PRÉ-VISUALIZAÇÃO" em marca de água em cada página e, logo a seguir à capa, uma página com o que falta: registos por validar e rejeitados, rascunhos, semanas sem descrição e parte final por escrever.
 
@@ -427,6 +433,12 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 - Cada escola pode ter um caderno diferente: com templates, um caderno diferente é só um ficheiro diferente, sem código novo.
 
 - Os templates ficam fora do jar, no S3, com a chave guardada na escola (pdf_template_key), por isso uma escola nova não precisa de deploy.
+
+- O hash do conteúdo identifica o template sem depender de ninguém se lembrar de mudar um número de versão: um ficheiro substituído na mesma chave dá outra versão.
+
+- Um caderno entregue com o template errado é imutável e só se corrige com uma reabertura (decisão 7), enquanto um 503 se resolve corrigindo o template e repetindo o pedido.
+
+- Sem cache, um template corrigido vale logo no pedido seguinte, em todas as instâncias.
 
 - A licença LGPL deixa usar a biblioteca num produto comercial sem publicar o código.
 
@@ -444,7 +456,11 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - É preciso guardar a versão do template usada em cada PDF (template_version no NotebookDelivery), para saber com que layout foi gerado.
 
-- Até ao passo 6.3, todas as escolas usam o mesmo caderno.
+- Os templates antigos nunca se apagam do bucket: o template_version só diz com que layout um PDF foi gerado enquanto houver um ficheiro com esse SHA-256.
+
+- Um template em falta ou com erro bloqueia as pré-visualizações e as entregas dessa escola até ser corrigido.
+
+- Cada PDF de uma escola com template próprio custa mais uma leitura ao S3.
 
 - No pico do fim do estágio, alguns pedidos recebem 503 e têm de ser repetidos.
 
@@ -538,9 +554,13 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - Se o commit falhar, fica um ficheiro órfão no S3 que ninguém vê.
 
-- Um job noturno apaga os órfãos, e precisa de manutenção e de observabilidade (regista quantos apagou).
+- Um job noturno (às 03:30, hora de Lisboa, com pg_try_advisory_lock, como os da decisão 5) apaga os órfãos, e precisa de manutenção e de observabilidade (regista quantos apagou e as chaves). Só vê os ficheiros em schools/, e nunca toca nos templates (decisão 6).
 
 - O job só apaga ficheiros com mais de 24 horas. Sem essa margem, podia apagar o ficheiro de uma entrega cujo commit ainda está a decorrer, e isso criava a pior falha. O custo é um órfão ficar um dia a mais no S3.
+
+- Se uma execução encontrar mais de 20 órfãos (configurável), o job não apaga nada e regista um ERROR, porque um número assim indica um erro do job e não órfãos reais. O custo é que um pico verdadeiro de órfãos fica à espera de alguém.
+
+- A procura das chaves dos ficheiros em NotebookDelivery é a sexta consulta que atravessa escolas (depois das do login, do refresh token, do link do tutor, do job do outbox e da limpeza, decisões 4, 5 e 11): o job corre sem JWT e o bucket tem os ficheiros de todas as escolas. Fica no mesmo pacote das outras cinco e tem de ser revista à mão: uma linha que ela não encontre é um caderno entregue que o job apaga.
 
 ## 10. Texto escrito pelo estagiário
 
@@ -658,7 +678,7 @@ O login devolve também um refresh token, num cookie HttpOnly, Secure, SameSite=
 
 - Os repositórios do Spring Data são criados no primeiro uso (bootstrap-mode lazy), e não no arranque. Ao criar um repositório, o Spring Data abre uma sessão para procurar as consultas de cada método; o @TenantId falha fechado, e no arranque ainda não há escola na sessão, por isso a aplicação não arrancava. O custo é que um erro numa consulta (um nome de método errado, por exemplo) só aparece quando o repositório é usado pela primeira vez, e não no arranque. São os testes de integração, que usam todos os métodos dos repositórios, que o apanham no CI.
 
-- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login, do refresh token e do link do tutor (decisão 4) e a reserva do job do outbox e a limpeza (decisão 5) são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
+- O @TenantId só protege o que passa pelo Hibernate. SQL nativo e JdbcTemplate ficam de fora: as pesquisas do login, do refresh token e do link do tutor (decisão 4), a reserva do job do outbox e a limpeza (decisão 5) e a procura dos ficheiros órfãos (decisão 9) são as exceções assumidas, e qualquer outra tem de filtrar a escola à mão. Os jobs agendados não têm JWT e têm de definir a escola eles próprios (decisão 1).
 
 - Todas as formas de gravar ou procurar um email têm de passar pela normalização. Uma gravação que a esqueça é recusada pelo CHECK; uma pesquisa que a esqueça não encontra o email, e não há erro que avise.
 
