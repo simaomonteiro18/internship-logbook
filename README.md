@@ -52,6 +52,8 @@ curl http://localhost:8080/actuator/health
 
 Sem template próprio, a escola usa o do jar (`src/main/resources/notebook/default-template.html`), que é o melhor ponto de partida para um novo. O ficheiro tem de estar em UTF-8 e só pode usar CSS antigo (tabelas e blocos simples) e a fonte Liberation Sans. Não pode ter imagens nem outros recursos: o gerador recusa-os todos.
 
+Um template é código: as expressões do Thymeleaf são avaliadas no servidor, por isso quem escreve em `templates/` pode executar código, e em produção só o Simão lá escreve, com credenciais à parte das da aplicação, que em `templates/` só leem e só escrevem em `schools/`.
+
 Estes passos são feitos à mão pelo Simão. No exemplo, a escola é a 1 e o ficheiro é `caderno.html`, na pasta atual.
 
 1. Enviar o ficheiro para `templates/school-{id}/{nome}.html`, com o `mcli` que vem na imagem do Silo:

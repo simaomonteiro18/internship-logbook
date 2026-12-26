@@ -462,6 +462,8 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - Cada PDF de uma escola com template próprio custa mais uma leitura ao S3.
 
+- Um template é código: as expressões do Thymeleaf são avaliadas no servidor, por isso quem escreve em templates/ pode executar código (server-side template injection). Em produção, as credenciais da aplicação só leem em templates/ e só escrevem em schools/ (onde também leem, listam e apagam, para as descargas e para o job dos órfãos da decisão 9), e só o Simão escreve em templates/, com credenciais à parte.
+
 - No pico do fim do estágio, alguns pedidos recebem 503 e têm de ser repetidos.
 
 ## 7. PDF entregue imutável, com versões e hash
