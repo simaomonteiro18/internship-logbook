@@ -456,6 +456,10 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 - Depois da entrega, o texto e os registos de horas ficam bloqueados. Só o professor acompanhante reabre o caderno, com motivo, e a entrega seguinte cria a versão nova e passa a anterior a SUBSTITUIDO.
 
+- Com o caderno bloqueado, nenhuma reversão de registo é aceite, venha de quem vier: o professor reabre primeiro.
+
+- Um défice de horas aprovadas face às exigidas não bloqueia a entrega. A página do que falta mostra-o como aviso, porque um défice pode ser justificado e o sistema ainda não regista essas exceções.
+
 **Porquê:**
 
 - O caderno avaliado nunca muda: sabe-se sempre o que foi avaliado e quando.
@@ -481,6 +485,8 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 - Corrigir passa a ser criar uma versão nova, em vez de editar, e depende de o professor acompanhante reabrir o caderno.
 
 - Um tutor que não valida bloqueia a entrega: enquanto houver um registo por validar, há algo em falta.
+
+- Um caderno com horas a menos pode ser entregue, e é o professor quem avalia.
 
 - A prova fora do sistema depende de o email sair mesmo: um email FAILED no outbox (decisão 5) deixa essa entrega sem prova externa.
 

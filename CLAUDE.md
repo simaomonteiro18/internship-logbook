@@ -310,12 +310,16 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - `POST /api/supervisor/internships/{id}/notebook/reopen`, com motivo obrigatorio; 409 se o caderno nao estiver bloqueado.
    - Descarga: le do S3, recalcula o SHA-256 e compara-o com o guardado. Se nao bater certo, responde 500 sem enviar os bytes e regista um ERROR com o id da entrega. Se bater, envia `application/pdf` com `Content-Disposition: attachment` e o nome `caderno-{internshipId}-v{version}.pdf`.
    - Bloqueio: com o caderno bloqueado, os PUT do texto e as operacoes do estagiario sobre registos de horas (criar, editar, submeter, apagar) respondem 409 com "O caderno foi entregue. Pede ao professor acompanhante para o reabrir.". As leituras e a pre-visualizacao continuam a funcionar.
+   - Com o caderno bloqueado, qualquer reversao de registo responde 409 com "O caderno foi entregue. Contacta o professor acompanhante.", e o registo fica igual. Depois de o professor reabrir, a reversao volta a funcionar.
+   - Defice de horas: quando o total aprovado e menor do que o exigido, a pagina do que falta mostra, num bloco de aviso separado, "Faltam X h aprovadas para as N exigidas.". O aviso nao entra na regra de entrega nem na lista do 409; se for a unica coisa em falta, a pagina mostra "Nada em falta." e o aviso por baixo.
    - Criterios de aceitacao (com o Silo em Testcontainers):
      - antes do ultimo dia do estagio da 409; com algo em falta da 409 com a lista; com tudo completo da 201 e a versao 1. O ficheiro no bucket tem o SHA-256 guardado, e o PDF entregue nao tem "PRÉ-VISUALIZAÇÃO";
      - duas entregas ao mesmo tempo: uma da 201 e a outra 409, fica uma so linha e so ha emails de uma entrega;
      - um upload que falha nao deixa linha nem mensagens no outbox;
      - uma transacao que falha depois do upload nao deixa linha nem mensagens, o ficheiro fica no bucket e o estagiario pode voltar a entregar;
      - depois da entrega, o texto e os registos de horas dao 409, e as leituras e a pre-visualizacao continuam;
+     - a reversao de um registo da 409 com o caderno entregue, e a tabela fica igual; depois da reabertura, a reversao passa;
+     - com defice de horas, a pre-visualizacao mostra o aviso e a entrega da 201; sem defice, o aviso nao aparece;
      - reabertura: um professor de outro estagio recebe 404 e o estagiario e o tutor recebem 403; sem motivo da 400, e um caderno nao entregue da 409. Depois de reabrir, a edicao volta, a entrega seguinte cria a versao 2, a versao 1 passa a SUBSTITUIDO e os dois ficheiros continuam no bucket;
      - cada entrega grava duas mensagens NOTEBOOK_DELIVERED no outbox, com a versao, a data e o SHA-256;
      - o estagiario e o professor descarregam bytes iguais aos guardados. Se o ficheiro for alterado no bucket, a descarga da 500 sem enviar bytes. Outra escola recebe 404;
