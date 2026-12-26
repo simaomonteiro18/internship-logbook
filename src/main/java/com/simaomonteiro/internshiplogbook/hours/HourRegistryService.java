@@ -4,6 +4,7 @@ import com.simaomonteiro.internshiplogbook.company.CompanyTutor;
 import com.simaomonteiro.internshiplogbook.company.CompanyTutorRepository;
 import com.simaomonteiro.internshiplogbook.internship.Internship;
 import com.simaomonteiro.internshiplogbook.internship.InternshipRepository;
+import com.simaomonteiro.internshiplogbook.notebook.NotebookLock;
 import com.simaomonteiro.internshiplogbook.outbox.Outbox;
 import java.time.Clock;
 import java.time.Instant;
@@ -23,14 +24,16 @@ public class HourRegistryService {
     private final HourRegistryRepository registries;
     private final InternshipRepository internships;
     private final CompanyTutorRepository tutors;
+    private final NotebookLock notebookLock;
     private final Outbox outbox;
     private final Clock clock;
 
     HourRegistryService(HourRegistryRepository registries, InternshipRepository internships,
-                        CompanyTutorRepository tutors, Outbox outbox, Clock clock) {
+                        CompanyTutorRepository tutors, NotebookLock notebookLock, Outbox outbox, Clock clock) {
         this.registries = registries;
         this.internships = internships;
         this.tutors = tutors;
+        this.notebookLock = notebookLock;
         this.outbox = outbox;
         this.clock = clock;
     }
@@ -39,14 +42,14 @@ public class HourRegistryService {
 
     @Transactional
     public HourRegistry create(long internId, long internshipId, HourEntry entry) {
-        Internship internship = internshipOf(internId, internshipId);
+        Internship internship = openInternshipOf(internId, internshipId);
         validateDate(internship, entry.workDate());
         return saveChecked(new HourRegistry(internship.getId(), entry, clock.instant()));
     }
 
     @Transactional
     public HourRegistry edit(long internId, long internshipId, long id, HourEntry entry) {
-        Internship internship = internshipOf(internId, internshipId);
+        Internship internship = openInternshipOf(internId, internshipId);
         HourRegistry registry = registryOf(internship, id);
         validateDate(internship, entry.workDate());
         registry.edit(entry, clock.instant());
@@ -55,14 +58,14 @@ public class HourRegistryService {
 
     @Transactional
     public void delete(long internId, long internshipId, long id) {
-        HourRegistry registry = registryOf(internshipOf(internId, internshipId), id);
+        HourRegistry registry = registryOf(openInternshipOf(internId, internshipId), id);
         registry.ensureDeletable();
         registries.delete(registry);
     }
 
     @Transactional
     public HourRegistry submit(long internId, long internshipId, long id) {
-        HourRegistry registry = registryOf(internshipOf(internId, internshipId), id);
+        HourRegistry registry = registryOf(openInternshipOf(internId, internshipId), id);
         registry.submit(clock.instant());
         return registry;
     }
@@ -133,6 +136,15 @@ public class HourRegistryService {
     private Internship internshipOf(long internId, long internshipId) {
         return internships.findByIdAndInternId(internshipId, internId)
                 .orElseThrow(HourRegistryNotFoundException::new);
+    }
+
+    // para escrever: com o caderno entregue, o estagiario nao mexe nos registos (decisao 7). A linha do estagio fica
+    // bloqueada, para uma entrega nao ser gravada a meio desta escrita
+    private Internship openInternshipOf(long internId, long internshipId) {
+        Internship internship = internships.findWithLockByIdAndInternId(internshipId, internId)
+                .orElseThrow(HourRegistryNotFoundException::new);
+        notebookLock.ensureOpen(internship.getId());
+        return internship;
     }
 
     private HourRegistry registryOf(Internship internship, long id) {

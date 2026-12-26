@@ -25,6 +25,8 @@ class JwtSecretStartupIT {
         ConfigurableApplicationContext context = new SpringApplicationBuilder(InternshipLogbookApplication.class)
                 .run("--JWT_SECRET=" + jwtSecret,
                         "--server.port=0",
+                        "--S3_ACCESS_KEY=teste",
+                        "--S3_SECRET_KEY=palavra-passe-de-teste",
                         "--spring.datasource.url=" + IntegrationTest.POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + IntegrationTest.POSTGRES.getUsername(),
                         "--spring.datasource.password=" + IntegrationTest.POSTGRES.getPassword());

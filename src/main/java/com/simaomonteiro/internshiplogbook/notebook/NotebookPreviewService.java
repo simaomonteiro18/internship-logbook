@@ -19,6 +19,6 @@ public class NotebookPreviewService {
 
     public byte[] preview(long internId, long internshipId) {
         NotebookContent notebook = reader.read(internId, internshipId);
-        return bulkhead.call(() -> generator.generate(notebook, true));
+        return bulkhead.call(() -> generator.generate(notebook, true)).bytes();
     }
 }

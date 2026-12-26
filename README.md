@@ -7,18 +7,19 @@ O design está em [`docs/design-doc.md`](docs/design-doc.md) (versão PDF em [`d
 ## Requisitos
 
 - Java 25
-- Docker (para o PostgreSQL e o Mailpit locais e para os testes com Testcontainers)
+- Docker (para o PostgreSQL, o Mailpit e o Silo locais e para os testes com Testcontainers)
 
 O Maven vem com o projeto (`./mvnw`).
 
 ## Arrancar
 
-As credenciais da base de dados, o segredo dos tokens e a configuração do email vêm de variáveis de ambiente:
+As credenciais da base de dados e do S3, o segredo dos tokens e a configuração do email vêm de variáveis de ambiente:
 
 | Variável      | Obrigatória | Valor por omissão                                     |
 |---------------|-------------|-------------------------------------------------------|
 | `DB_PASSWORD` | sim         |                                                       |
 | `JWT_SECRET`  | sim         |                                                       |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | sim |                                         |
 | `DB_USERNAME` | não         | `internship_logbook`                                  |
 | `DB_URL`      | não         | `jdbc:postgresql://localhost:5432/internship_logbook` |
 | `APP_BASE_URL` | não        | `http://localhost:8080` (início dos links enviados por email) |
@@ -26,17 +27,22 @@ As credenciais da base de dados, o segredo dos tokens e a configuração do emai
 | `SMTP_HOST`, `SMTP_PORT` | não | `localhost`, `1025` (o Mailpit do `docker-compose.yml`) |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | não | vazias                                  |
 | `SMTP_AUTH`, `SMTP_STARTTLS` | não | `false`                                       |
+| `S3_ENDPOINT` | não         | `http://localhost:9000` (o Silo do `docker-compose.yml`; vazio para o Amazon S3) |
+| `S3_REGION`, `S3_BUCKET` | não | `eu-west-1`, `internship-logbook`                 |
+| `S3_PATH_STYLE` | não       | `true` (`false` para o Amazon S3)                     |
 
-O `JWT_SECRET` assina os tokens de login e tem de ter pelo menos 32 bytes. Se faltar ou for mais curto, a aplicação não arranca.
+O `JWT_SECRET` assina os tokens de login e tem de ter pelo menos 32 bytes. Se faltar ou for mais curto, a aplicação não arranca. Em local, a `S3_ACCESS_KEY` e a `S3_SECRET_KEY` são também o utilizador e a palavra-passe do Silo: pelo menos 3 e 8 caracteres.
 
 ```bash
 export DB_PASSWORD=...
 export JWT_SECRET="$(openssl rand -base64 32)"
+export S3_ACCESS_KEY=...
+export S3_SECRET_KEY=...
 docker compose up -d
 ./mvnw spring-boot:run
 ```
 
-As migrações Flyway correm no arranque. Os emails saem pelo outbox, a cada minuto; em local ficam no Mailpit, em http://localhost:8025. Para confirmar que a aplicação está de pé:
+As migrações Flyway correm no arranque. Os emails saem pelo outbox, a cada minuto; em local ficam no Mailpit, em http://localhost:8025. Os cadernos entregues ficam no Silo (fork do MinIO mantido pela Pigsty, porque as imagens oficiais do MinIO foram removidas), num bucket que o `docker compose` cria; a consola está em http://localhost:9001. Para confirmar que a aplicação está de pé:
 
 ```bash
 curl http://localhost:8080/actuator/health
@@ -48,4 +54,4 @@ curl http://localhost:8080/actuator/health
 ./mvnw verify
 ```
 
-Os testes de integração (`*IT`) arrancam um PostgreSQL 16 (e o Mailpit, no teste do SMTP) com Testcontainers, por isso o Docker tem de estar a correr. O CI corre o mesmo comando em cada pull request.
+Os testes de integração (`*IT`) arrancam um PostgreSQL 16 e um Silo (e o Mailpit, no teste do SMTP) com Testcontainers, por isso o Docker tem de estar a correr. O CI corre o mesmo comando em cada pull request.

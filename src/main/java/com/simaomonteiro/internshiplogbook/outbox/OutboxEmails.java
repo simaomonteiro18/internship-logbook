@@ -9,8 +9,11 @@ import com.simaomonteiro.internshiplogbook.intern.Intern;
 import com.simaomonteiro.internshiplogbook.intern.InternRepository;
 import com.simaomonteiro.internshiplogbook.internship.Internship;
 import com.simaomonteiro.internshiplogbook.internship.InternshipRepository;
+import com.simaomonteiro.internshiplogbook.outbox.OutboxPayloads.NotebookDelivered;
 import com.simaomonteiro.internshiplogbook.outbox.OutboxPayloads.RegistryNotice;
 import com.simaomonteiro.internshiplogbook.outbox.OutboxPayloads.TutorLink;
+import com.simaomonteiro.internshiplogbook.supervisor.SchoolSupervisor;
+import com.simaomonteiro.internshiplogbook.supervisor.SchoolSupervisorRepository;
 import java.time.Clock;
 import java.time.format.DateTimeFormatter;
 import java.util.function.Supplier;
@@ -31,6 +34,7 @@ class OutboxEmails {
     private final CompanyTutorRepository tutors;
     private final InternshipRepository internships;
     private final InternRepository interns;
+    private final SchoolSupervisorRepository supervisors;
     private final TutorLinkService tutorLinkService;
     private final TransactionTemplate readOnly;
     private final JsonMapper json;
@@ -38,11 +42,13 @@ class OutboxEmails {
     private final String baseUrl;
 
     OutboxEmails(CompanyTutorRepository tutors, InternshipRepository internships, InternRepository interns,
-                 TutorLinkService tutorLinkService, PlatformTransactionManager transactionManager, JsonMapper json,
-                 Clock clock, @Value("${app.base-url}") String baseUrl) {
+                 SchoolSupervisorRepository supervisors, TutorLinkService tutorLinkService,
+                 PlatformTransactionManager transactionManager, JsonMapper json, Clock clock,
+                 @Value("${app.base-url}") String baseUrl) {
         this.tutors = tutors;
         this.internships = internships;
         this.interns = interns;
+        this.supervisors = supervisors;
         this.tutorLinkService = tutorLinkService;
         this.readOnly = new TransactionTemplate(transactionManager);
         this.readOnly.setReadOnly(true);
@@ -56,6 +62,7 @@ class OutboxEmails {
             case TUTOR_LINK -> tutorLink(message);
             case REGISTRY_REJECTED -> registryRejected(message);
             case REGISTRY_REVERSED -> registryReversed(message);
+            case NOTEBOOK_DELIVERED -> notebookDelivered(message);
         };
     }
 
@@ -84,7 +91,7 @@ class OutboxEmails {
 
     private OutgoingEmail registryRejected(ReservedOutboxMessage message) {
         RegistryNotice payload = json.readValue(message.payload(), RegistryNotice.class);
-        Intern intern = internOf(payload);
+        Intern intern = internOf(payload.internshipId());
         String body = """
                 Olá %s,
 
@@ -99,7 +106,7 @@ class OutboxEmails {
 
     private OutgoingEmail registryReversed(ReservedOutboxMessage message) {
         RegistryNotice payload = json.readValue(message.payload(), RegistryNotice.class);
-        Intern intern = internOf(payload);
+        Intern intern = internOf(payload.internshipId());
         String body = """
                 Olá %s,
 
@@ -112,10 +119,55 @@ class OutboxEmails {
         return new OutgoingEmail(message.id(), intern.getEmail(), "Registo de horas revertido", body);
     }
 
-    private Intern internOf(RegistryNotice payload) {
+    private OutgoingEmail notebookDelivered(ReservedOutboxMessage message) {
+        NotebookDelivered payload = json.readValue(message.payload(), NotebookDelivered.class);
+        Intern intern = internOf(payload.internshipId());
+        String name;
+        String email;
+        switch (payload.recipient()) {
+            case INTERN -> {
+                name = intern.getName();
+                email = intern.getEmail();
+            }
+            case SUPERVISOR -> {
+                SchoolSupervisor supervisor = supervisorOf(payload.internshipId());
+                name = supervisor.getName();
+                email = supervisor.getEmail();
+            }
+            default -> throw new IllegalStateException("Destinatário inesperado: " + payload.recipient());
+        }
+        String body = """
+                Olá %s,
+
+                O caderno de estágio de %s foi entregue.
+
+                Versão: %d
+                Data: %s (hora de Lisboa)
+                SHA-256: %s
+
+                Guarde este email: o SHA-256 identifica o ficheiro PDF entregue e permite provar que não foi alterado.
+                """.formatted(name, intern.getName(), payload.version(),
+                payload.deliveredAt().atZone(clock.getZone()).format(DAY_AND_TIME), payload.sha256());
+        return new OutgoingEmail(message.id(), email,
+                "Caderno de estágio entregue (versão " + payload.version() + ")", body);
+    }
+
+    private SchoolSupervisor supervisorOf(long internshipId) {
         return read(() -> {
-            Internship internship = internships.findById(payload.internshipId())
-                    .orElseThrow(() -> new IllegalStateException("O estágio " + payload.internshipId() + " não existe"));
+            Internship internship = internship(internshipId);
+            return supervisors.findById(internship.getSupervisorId())
+                    .orElseThrow(() -> new IllegalStateException("O professor " + internship.getSupervisorId() + " não existe"));
+        });
+    }
+
+    private Internship internship(long internshipId) {
+        return internships.findById(internshipId)
+                .orElseThrow(() -> new IllegalStateException("O estágio " + internshipId + " não existe"));
+    }
+
+    private Intern internOf(long internshipId) {
+        return read(() -> {
+            Internship internship = internship(internshipId);
             return interns.findById(internship.getInternId())
                     .orElseThrow(() -> new IllegalStateException("O estagiário " + internship.getInternId() + " não existe"));
         });

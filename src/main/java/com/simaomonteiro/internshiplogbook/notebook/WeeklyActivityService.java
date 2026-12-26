@@ -16,13 +16,15 @@ public class WeeklyActivityService {
 
     private final WeeklyActivityRepository activities;
     private final InternshipRepository internships;
+    private final NotebookLock lock;
     private final HtmlSanitizer sanitizer;
     private final Clock clock;
 
     WeeklyActivityService(WeeklyActivityRepository activities, InternshipRepository internships,
-                          HtmlSanitizer sanitizer, Clock clock) {
+                          NotebookLock lock, HtmlSanitizer sanitizer, Clock clock) {
         this.activities = activities;
         this.internships = internships;
+        this.lock = lock;
         this.sanitizer = sanitizer;
         this.clock = clock;
     }
@@ -33,6 +35,7 @@ public class WeeklyActivityService {
                                String descriptionHtml, String reflectionHtml) {
         Internship internship = internships.findWithLockByIdAndInternId(internshipId, internId)
                 .orElseThrow(InternshipNotFoundException::new);
+        lock.ensureOpen(internship.getId());
         validateWeek(internship, weekStart);
         Instant now = clock.instant();
         WeeklyActivity activity = activities.findByInternshipIdAndWeekStart(internship.getId(), weekStart)

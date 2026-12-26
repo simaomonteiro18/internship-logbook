@@ -145,6 +145,40 @@ class CrossSchoolForeignKeysIT extends IntegrationTest {
         insertFinalSection(a.school(), internshipA);
     }
 
+    @Test
+    void deliveryOfSchoolBForInternshipOfSchoolAIsRefused() {
+        long internshipA = insertInternship(a.school(), a.intern(), a.supervisor(), a.tutor(), a.company(),
+                START_DATE, END_DATE, 300);
+
+        assertThatThrownBy(() -> insertDelivery(b.school(), internshipA))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_notebook_delivery_internship");
+
+        assertThat(insertDelivery(a.school(), internshipA)).isPositive();
+    }
+
+    @Test
+    void reopeningThatPointsToAnotherSchoolIsRefused() {
+        long internshipA = insertInternship(a.school(), a.intern(), a.supervisor(), a.tutor(), a.company(),
+                START_DATE, END_DATE, 300);
+        long internshipB = insertInternship(b.school(), b.intern(), b.supervisor(), b.tutor(), b.company(),
+                START_DATE, END_DATE, 300);
+        long deliveryA = insertDelivery(a.school(), internshipA);
+        long deliveryB = insertDelivery(b.school(), internshipB);
+
+        assertThatThrownBy(() -> insertReopening(b.school(), internshipA, deliveryB, b.supervisor()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_notebook_reopening_internship");
+        assertThatThrownBy(() -> insertReopening(b.school(), internshipB, deliveryA, b.supervisor()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_notebook_reopening_delivery");
+        assertThatThrownBy(() -> insertReopening(b.school(), internshipB, deliveryB, a.supervisor()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("fk_notebook_reopening_reopened_by");
+
+        insertReopening(b.school(), internshipB, deliveryB, b.supervisor());
+    }
+
     private SchoolData schoolData(String letter) {
         String domain = "escola-" + letter.toLowerCase() + ".pt";
         long school = insertSchool("Escola " + letter);
@@ -178,6 +212,21 @@ class CrossSchoolForeignKeysIT extends IntegrationTest {
                     (tenant_id, internship_id, company_description_html, self_assessment_html, created_at, updated_at)
                 VALUES (?, ?, '<p>Empresa</p>', '', now(), now())
                 """, tenantId, internshipId);
+    }
+
+    private long insertDelivery(long tenantId, long internshipId) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO notebook_delivery
+                    (tenant_id, internship_id, version, s3_key, sha256, size_bytes, template_version, status, delivered_at)
+                VALUES (?, ?, 1, ?, ?, 1000, 'default-v1', 'ENTREGUE', now()) RETURNING id
+                """, Long.class, tenantId, internshipId, "chave-" + internshipId, sha256Hex("caderno"));
+    }
+
+    private void insertReopening(long tenantId, long internshipId, long deliveryId, long supervisorId) {
+        jdbcTemplate.update("""
+                INSERT INTO notebook_reopening (tenant_id, internship_id, delivery_id, reopened_by, reopened_at, reason)
+                VALUES (?, ?, ?, ?, now(), 'Corrigir a autoavaliação')
+                """, tenantId, internshipId, deliveryId, supervisorId);
     }
 
     private void insertValidatedRegistry(long tenantId, long internshipId, long validatedBy, long viaLinkId) {

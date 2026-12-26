@@ -1,5 +1,6 @@
 package com.simaomonteiro.internshiplogbook.hours;
 
+import com.simaomonteiro.internshiplogbook.notebook.NotebookLockedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -21,7 +22,8 @@ class HourRegistryExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
     }
 
-    @ExceptionHandler({HourRegistryStateException.class, DuplicateWorkDateException.class})
+    @ExceptionHandler({HourRegistryStateException.class, DuplicateWorkDateException.class,
+            NotebookLockedException.class})
     @ResponseStatus(HttpStatus.CONFLICT)
     ProblemDetail conflict(RuntimeException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());

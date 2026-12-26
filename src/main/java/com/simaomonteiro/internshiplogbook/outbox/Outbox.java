@@ -2,11 +2,14 @@ package com.simaomonteiro.internshiplogbook.outbox;
 
 import static com.simaomonteiro.internshiplogbook.jdbc.Timestamps.utc;
 
+import com.simaomonteiro.internshiplogbook.auth.Role;
+import com.simaomonteiro.internshiplogbook.outbox.OutboxPayloads.NotebookDelivered;
 import com.simaomonteiro.internshiplogbook.outbox.OutboxPayloads.RegistryNotice;
 import com.simaomonteiro.internshiplogbook.outbox.OutboxPayloads.TutorLink;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -41,6 +44,14 @@ public class Outbox {
     public UUID registryReversed(long tenantId, long registryId, long internshipId, LocalDate workDate, String reason) {
         return enqueue(tenantId, OutboxMessageType.REGISTRY_REVERSED,
                 new RegistryNotice(registryId, internshipId, workDate, reason));
+    }
+
+    public void notebookDelivered(long tenantId, long deliveryId, long internshipId, int version, Instant deliveredAt,
+                                  String sha256) {
+        for (Role recipient : List.of(Role.INTERN, Role.SUPERVISOR)) {
+            enqueue(tenantId, OutboxMessageType.NOTEBOOK_DELIVERED,
+                    new NotebookDelivered(deliveryId, internshipId, recipient, version, deliveredAt, sha256));
+        }
     }
 
     // uma linha PENDING conta seja qual for a idade: o tutor ja tem um link a caminho

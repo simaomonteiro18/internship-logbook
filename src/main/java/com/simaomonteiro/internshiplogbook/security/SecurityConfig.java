@@ -47,6 +47,7 @@ class SecurityConfig {
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/interns").hasRole(Role.SUPERVISOR.name())
                         .requestMatchers("/api/internships/**").hasRole(Role.INTERN.name())
+                        .requestMatchers("/api/supervisor/**").hasRole(Role.SUPERVISOR.name())
                         .requestMatchers("/api/tutor/**").hasRole(Role.TUTOR.name())
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer
