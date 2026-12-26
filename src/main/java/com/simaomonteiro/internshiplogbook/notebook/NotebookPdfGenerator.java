@@ -1,0 +1,86 @@
+package com.simaomonteiro.internshiplogbook.notebook;
+
+import com.openhtmltopdf.outputdevice.helper.BaseRendererBuilder.FontStyle;
+import com.openhtmltopdf.outputdevice.helper.ExternalResourceControlPriority;
+import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
+import com.openhtmltopdf.util.XRLog;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.Locale;
+import java.util.Map;
+import org.jsoup.Jsoup;
+import org.jsoup.helper.W3CDom;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.stereotype.Component;
+import org.thymeleaf.TemplateEngine;
+import org.thymeleaf.context.Context;
+import org.thymeleaf.templatemode.TemplateMode;
+import org.thymeleaf.templateresolver.StringTemplateResolver;
+import org.w3c.dom.Document;
+
+@Component
+public class NotebookPdfGenerator {
+
+    static final String FONT_FAMILY = "Liberation Sans";
+
+    private static final Locale PORTUGUESE = Locale.of("pt", "PT");
+
+    static {
+        XRLog.setLoggerImpl(new PdfLibraryLogger());
+    }
+
+    private final NotebookTemplateSource templates;
+    private final TemplateEngine engine;
+
+    public NotebookPdfGenerator(NotebookTemplateSource templates) {
+        this.templates = templates;
+        StringTemplateResolver resolver = new StringTemplateResolver();
+        resolver.setTemplateMode(TemplateMode.HTML);
+        this.engine = new TemplateEngine();
+        this.engine.setTemplateResolver(resolver);
+    }
+
+    public byte[] generate(NotebookContent notebook, boolean preview) {
+        String html = engine.process(templates.load().content(),
+                new Context(PORTUGUESE, Map.of("notebook", notebook, "preview", preview)));
+        return toPdf(new W3CDom().fromJsoup(Jsoup.parse(html)));
+    }
+
+    private static byte[] toPdf(Document document) {
+        ByteArrayOutputStream pdf = new ByteArrayOutputStream();
+        PdfRendererBuilder builder = new PdfRendererBuilder();
+        // nenhum recurso e carregado, nem http nem file nem data: um URL no template ou no texto fazia o servidor ir
+        // busca-lo (SSRF, decisao 10). Recusar antes de resolver chega; o depois e a segunda barreira
+        builder.useExternalResourceAccessControl((uri, type) -> false,
+                ExternalResourceControlPriority.RUN_BEFORE_RESOLVING_URI);
+        builder.useExternalResourceAccessControl((uri, type) -> false,
+                ExternalResourceControlPriority.RUN_AFTER_RESOLVING_URI);
+        // a fonte vai no jar e dentro do PDF, para os acentos nao dependerem das fontes do servidor
+        addFont(builder, "LiberationSans-Regular.ttf", 400, FontStyle.NORMAL);
+        addFont(builder, "LiberationSans-Bold.ttf", 700, FontStyle.NORMAL);
+        addFont(builder, "LiberationSans-Italic.ttf", 400, FontStyle.ITALIC);
+        addFont(builder, "LiberationSans-BoldItalic.ttf", 700, FontStyle.ITALIC);
+        builder.withW3cDocument(document, null);
+        builder.toStream(pdf);
+        try {
+            builder.run();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return pdf.toByteArray();
+    }
+
+    private static void addFont(PdfRendererBuilder builder, String file, int weight, FontStyle style) {
+        builder.useFont(() -> open("fonts/" + file), FONT_FAMILY, weight, style, true);
+    }
+
+    private static InputStream open(String path) {
+        try {
+            return new ClassPathResource(path).getInputStream();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

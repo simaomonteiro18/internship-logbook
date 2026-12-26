@@ -23,6 +23,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
 
 - Nunca leias, cries ou alteres ficheiros `.env`. Segredos e credenciais so por variaveis de ambiente.
 - Pergunta antes de acrescentar qualquer dependencia que nao esteja na lista do passo.
+- Dependencias novas ou atualizadas usam a versao mais recente com pelo menos 7 dias no Maven Central.
 - Nunca facas commit em `main` nem em `develop`. Trabalha num branch por passo (`feat/passo-1-esqueleto`, etc.).
 - Conventional commits (`feat:`, `fix:`, `test:`, `chore:`, `docs:`, `refactor:`).
 - Adiciona ficheiros pelo nome, nunca `git add .` nem `git add -A`. Mostra `git diff --cached --stat` antes de cada commit.
@@ -221,7 +222,7 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - uma escola que falhou numa execucao e tratada na execucao seguinte, e as escolas ja tratadas nao;
      - na semana seguinte os lembretes voltam a ser gravados;
      - a limpeza apaga os refresh tokens expirados ha mais de um dia e mantem os outros; apaga as linhas SENT com mais de 30 dias e mantem as mais recentes e todas as FAILED; nao toca nos links do tutor.
-6. **Texto do estagiario** (decisoes 1 e 10 do design doc)
+6. **Texto do estagiario** (decisoes 1 e 10 do design doc) - feito
    - Dependencia nova: jsoup. Pergunta antes de acrescentar qualquer outra.
    - Migracao `V8`:
      - `weekly_activity` (id, tenant_id, internship_id, week_start DATE com CHECK de ser segunda-feira, description_html, reflection_html, created_at, updated_at), com UNIQUE (internship_id, week_start) e FK composta (tenant_id, internship_id);
@@ -246,8 +247,39 @@ O design esta fechado em `docs/design-doc.md` (versao PDF em `docs/design-doc.pd
      - um estagiario que acede ao estagio de outro recebe 404, e o isolamento entre escolas mantem-se;
      - os quatro endpoints respondem 403 a tokens de SUPERVISOR e de TUTOR, incluindo um tutor com o mesmo id do estagiario dono do estagio, na mesma escola: nao le nem grava o texto, e a tabela fica igual.
 
-   6.1. **Pre-visualizacao do PDF**: template Thymeleaf com OpenHTMLtoPDF, gerado na hora, sem guardar nada.
+   6.1. **Pre-visualizacao do PDF** (decisoes 6, 7 e 10 do design doc)
+   - Dependencias novas: `io.github.openhtmltopdf:openhtmltopdf-pdfbox` (1.2.9, de 18/12/2026, a mais recente com pelo menos 7 dias no Maven Central) e `org.thymeleaf:thymeleaf` (so o core, com a versao gerida pelo Spring Boot, sem o starter). Pergunta antes de acrescentar qualquer outra. O HTML do Thymeleaf passa a documento W3C com o jsoup, que ja esta no projeto (W3CDom).
+   - Fonte: Liberation Sans (licenca OFL), em `src/main/resources/fonts` com o ficheiro da licenca ao lado, registada no builder a partir do classpath, para os acentos sairem sempre iguais.
+   - Sem recursos externos: o gerador nao vai buscar nenhum URL. Qualquer pedido de recurso (img, link, url() no CSS) e recusado.
+   - `NotebookTemplateSource`: devolve o conteudo do template e a sua versao. A unica implementacao, `ClasspathNotebookTemplateSource`, le `src/main/resources/notebook/default-template.html`, com a versao "default-v1". O motor Thymeleaf usa um `StringTemplateResolver`, para no 6.2 o template poder vir do S3 como texto.
+   - Template em portugues, so com tabelas e blocos simples (sem flexbox nem grid) e datas em dd/MM/yyyy. Tem uma variavel `preview`, que no 6.2 vai a false no caderno entregue. Por ordem:
+     - capa com escola, estagiario, empresa, tutor da empresa, professor acompanhante, periodo do estagio e horas exigidas;
+     - pagina do que falta, so com `preview` a true;
+     - tabela das horas aprovadas (data, entrada, saida, pausa, horas), com o total aprovado e as horas exigidas;
+     - uma seccao por semana, com as datas da semana, a descricao e a reflexao;
+     - caracterizacao da empresa;
+     - autoavaliacao.
+   - Os quatro textos entram com `th:utext` e passam outra vez pelo `HtmlSanitizer` antes de irem para o template. Tudo o resto entra com `th:text`.
+   - Com `preview` a true, todas as paginas tem "PRÉ-VISUALIZAÇÃO" em marca de agua.
+   - Pagina do que falta (se nao faltar nada, diz "Nada em falta."):
+     - registos por validar (SUBMITTED) e rejeitados (REJECTED), com a data de cada um;
+     - numero de rascunhos (DRAFT);
+     - semanas sem descricao, desde a semana do inicio do estagio ate a semana atual ou a do fim do estagio, a que vier primeiro (`Clock`, hora de Lisboa);
+     - parte final por escrever, se a caracterizacao ou a autoavaliacao estiver vazia.
+   - Os registos REVERSED nao aparecem em lado nenhum.
+   - `GET /api/internships/{id}/notebook/preview`, so para INTERN e sobre um estagio do proprio estagiario; se nao for dele, 404. Responde `application/pdf` com `Content-Disposition: inline` e `Cache-Control: no-store`.
+   - Os dados sao lidos numa transacao so de leitura que fecha antes de o PDF ser gerado: nenhuma ligacao a base de dados fica presa durante a geracao.
+   - Bulkhead: um `Semaphore` com `notebook.pdf.max-concurrent=4` e `notebook.pdf.acquire-timeout=5s`. Sem vaga, 503 com `Retry-After: 5` e a mensagem "O servidor está ocupado a gerar cadernos. Tenta outra vez dentro de alguns segundos.". A vaga e libertada num finally, tambem quando a geracao falha.
+   - Criterios de aceitacao (o texto do PDF le-se com o `PDFTextStripper` do PDFBox):
+     - o endpoint responde 200, o corpo comeca por `%PDF` e os cabecalhos sao os da especificacao;
+     - o PDF tem o nome do estagiario, a empresa, as datas dos registos aprovados e o total aprovado; o total ignora os registos SUBMITTED, REJECTED, DRAFT e REVERSED, e a data de um registo REVERSED nao aparece em lado nenhum;
+     - todas as paginas tem "PRÉ-VISUALIZAÇÃO";
+     - a pagina do que falta lista os registos por validar e os rejeitados com a data, as semanas sem descricao e a parte final por escrever; com tudo completo, mostra "Nada em falta.";
+     - negrito, listas e acentos aparecem no texto extraido; uma semana com `<script>` inserida diretamente na base de dados, sem passar pela API, nao leva o script para o PDF;
+     - um template com `<img>` e `<link>` para um HttpServer local nao faz nenhum pedido a esse servidor (o contador fica a zero);
+     - com max-concurrent=1 e uma geracao presa no teste, o segundo pedido recebe 503 com Retry-After; quando a primeira termina, um pedido novo passa; uma geracao que falha tambem liberta a vaga;
+     - um estagiario que pede o caderno de outro recebe 404; professor e tutor recebem 403; o isolamento entre escolas mantem-se.
 
    6.2. **Entrega: S3, versoes, hash e prova por email**: upload antes da linha, versoes com SUBSTITUIDO, SHA-256, email de confirmacao pelo outbox, bloqueio do texto depois da entrega, limpeza de orfaos. MinIO em local.
 
-Os passos 6.1 e 6.2 so se detalham quando chegar a vez deles.
+O passo 6.2 so se detalha quando chegar a vez dele.

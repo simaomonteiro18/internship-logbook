@@ -52,6 +52,17 @@ cleanup:
   # todos os dias as 3h
   cron: ${CLEANUP_CRON:0 0 3 * * *}
 
+notebook:
+  pdf:
+    # quantos PDFs se geram ao mesmo tempo, e quanto tempo um pedido espera por vaga antes do 503
+    max-concurrent: 4
+    acquire-timeout: 5s
+
+logging:
+  level:
+    # em INFO, o gerador de PDF escreve varias linhas por cada caderno
+    com.openhtmltopdf: warn
+
 management:
   endpoints:
     web:

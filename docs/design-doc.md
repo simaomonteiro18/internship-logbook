@@ -402,6 +402,12 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 
 **Decisão:** O caderno é um template HTML preenchido com Thymeleaf e convertido em PDF com o OpenHTMLtoPDF (licença LGPL).
 
+- Até ao passo 6.2 há um só template, dentro do jar, lido através da interface NotebookTemplateSource. No 6.2 entra a implementação que o vai buscar ao S3 quando a escola tem pdf_template_key.
+
+- A pré-visualização mostra o mesmo que o caderno entregue (só horas aprovadas), com "PRÉ-VISUALIZAÇÃO" em marca de água em cada página e, logo a seguir à capa, uma página com o que falta: registos por validar e rejeitados, rascunhos, semanas sem descrição e parte final por escrever.
+
+- No máximo 4 PDFs são gerados ao mesmo tempo (bulkhead, configurável). O pedido seguinte espera até 5 segundos e, se não houver vaga, recebe 503 com Retry-After.
+
 **Porquê:**
 
 - Cada escola pode ter um caderno diferente: com templates, um caderno diferente é só um ficheiro diferente, sem código novo.
@@ -423,6 +429,10 @@ O outbox resolve estes problemas porque a linha do email e a mudança de estado 
 - Templates guardados fora do jar, no S3: mais um sítio a gerir.
 
 - É preciso guardar a versão do template usada em cada PDF (template_version no NotebookDelivery), para saber com que layout foi gerado.
+
+- Até ao passo 6.2, todas as escolas usam o mesmo caderno.
+
+- No pico do fim do estágio, alguns pedidos recebem 503 e têm de ser repetidos.
 
 ## 7. PDF entregue imutável, com versões e hash
 
