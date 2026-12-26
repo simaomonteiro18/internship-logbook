@@ -1,6 +1,6 @@
 # Design Doc: Sistema de Gestão de Estágios
 
-Autor: Simão Monteiro · Versão 3 · 16/12/2026 · Estado: design fechado, código por começar
+Autor: Simão Monteiro · Versão 4 · 26/12/2026 · Estado: passos 1 a 6.3 implementados
 
 # Problema
 
