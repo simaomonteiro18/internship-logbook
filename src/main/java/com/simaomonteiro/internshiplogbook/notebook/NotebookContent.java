@@ -1,0 +1,64 @@
+package com.simaomonteiro.internshiplogbook.notebook;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
+
+// tudo o que o template mostra, ja fora da base de dados: o PDF e gerado sem ligacao nenhuma aberta. E public porque o
+// template le estes valores por reflexao. Os textos *Html vem do HtmlSanitizer
+public record NotebookContent(
+        String schoolName,
+        String internName,
+        String companyName,
+        String tutorName,
+        String supervisorName,
+        LocalDate startDate,
+        LocalDate endDate,
+        int requiredHours,
+        List<ApprovedDay> approvedDays,
+        List<Week> weeks,
+        String companyDescriptionHtml,
+        String selfAssessmentHtml,
+        Missing missing) {
+
+    public record ApprovedDay(LocalDate date, LocalTime start, LocalTime end, int breakMinutes, long workedMinutes) {
+
+        public String worked() {
+            return hoursAndMinutes(workedMinutes);
+        }
+    }
+
+    public record Week(LocalDate start, String descriptionHtml, String reflectionHtml) {
+
+        public LocalDate end() {
+            return start.plusDays(6);
+        }
+    }
+
+    // so aparece na pre-visualizacao; as semanas sao identificadas pela segunda-feira
+    public record Missing(
+            List<LocalDate> submittedDates,
+            List<LocalDate> rejectedDates,
+            long drafts,
+            List<LocalDate> weeksWithoutDescription,
+            boolean companyDescription,
+            boolean selfAssessment) {
+
+        public boolean finalSection() {
+            return companyDescription || selfAssessment;
+        }
+
+        public boolean nothing() {
+            return submittedDates.isEmpty() && rejectedDates.isEmpty() && drafts == 0
+                    && weeksWithoutDescription.isEmpty() && !finalSection();
+        }
+    }
+
+    public String approvedTotal() {
+        return hoursAndMinutes(approvedDays.stream().mapToLong(ApprovedDay::workedMinutes).sum());
+    }
+
+    private static String hoursAndMinutes(long minutes) {
+        return "%dh%02d".formatted(minutes / 60, minutes % 60);
+    }
+}

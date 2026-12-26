@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pt" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8"/>
+    <title>Caderno de estágio</title>
+    <style>
+        /* o OpenHTMLtoPDF so suporta CSS antigo: tabelas e blocos simples, sem flexbox nem grid */
+        @page { size: A4; margin: 20mm 18mm; }
+        body { font-family: 'Liberation Sans'; font-size: 10.5pt; line-height: 1.4; color: #222222; margin: 0; word-wrap: break-word; }
+        h1 { font-size: 26pt; margin: 55mm 0 4mm 0; }
+        h2 { font-size: 16pt; margin: 0 0 5mm 0; border-bottom: 1pt solid #888888; padding-bottom: 2mm; page-break-after: avoid; }
+        h3 { font-size: 12pt; margin: 0 0 2mm 0; page-break-after: avoid; }
+        h4 { font-size: 10.5pt; margin: 3mm 0 1mm 0; page-break-after: avoid; }
+        p { margin: 0 0 2mm 0; }
+        ul { margin: 0 0 2mm 0; padding-left: 6mm; }
+        table { width: 100%; border-collapse: collapse; }
+        .section { page-break-before: always; }
+        .week { margin-bottom: 8mm; }
+        .empty { color: #666666; font-style: italic; }
+        .school { font-size: 14pt; margin-bottom: 18mm; }
+        .cover th { width: 55mm; text-align: left; vertical-align: top; padding: 2mm 4mm 2mm 0; }
+        .cover td { padding: 2mm 0; }
+        /* repete o cabecalho da tabela em cada pagina */
+        .hours { -fs-table-paginate: paginate; }
+        .hours th, .hours td { border-bottom: 0.5pt solid #bbbbbb; padding: 1.5mm 2mm; text-align: right; }
+        .hours th.date, .hours td.date { text-align: left; }
+        .hours tr { page-break-inside: avoid; }
+        .totals { margin-top: 5mm; page-break-inside: avoid; }
+        /* um bloco fixo repete-se em todas as paginas; atras do texto, para nao o tapar */
+        .watermark { position: fixed; top: 110mm; left: 0; right: 0; z-index: -1; text-align: center;
+                     font-size: 44pt; font-weight: bold; color: #e4e4e4; white-space: nowrap; }
+    </style>
+</head>
+<body>
+
+<div class="watermark" th:if="${preview}">PRÉ-VISUALIZAÇÃO</div>
+
+<div>
+    <h1>Caderno de estágio</h1>
+    <p class="school" th:text="${notebook.schoolName}">Escola</p>
+    <table class="cover">
+        <tr><th>Estagiário</th><td th:text="${notebook.internName}"></td></tr>
+        <tr><th>Empresa</th><td th:text="${notebook.companyName}"></td></tr>
+        <tr><th>Tutor da empresa</th><td th:text="${notebook.tutorName}"></td></tr>
+        <tr><th>Professor acompanhante</th><td th:text="${notebook.supervisorName}"></td></tr>
+        <tr>
+            <th>Período do estágio</th>
+            <td th:text="|${#temporals.format(notebook.startDate, 'dd/MM/yyyy')} a ${#temporals.format(notebook.endDate, 'dd/MM/yyyy')}|"></td>
+        </tr>
+        <tr><th>Horas exigidas</th><td th:text="|${notebook.requiredHours} horas|"></td></tr>
+    </table>
+</div>
+
+<div class="section" th:if="${preview}" th:with="missing=${notebook.missing}">
+    <h2>O que falta</h2>
+    <p th:if="${missing.nothing}">Nada em falta.</p>
+    <div th:unless="${missing.submittedDates.isEmpty()}">
+        <h3>Registos de horas por validar</h3>
+        <ul><li th:each="date : ${missing.submittedDates}" th:text="${#temporals.format(date, 'dd/MM/yyyy')}"></li></ul>
+    </div>
+    <div th:unless="${missing.rejectedDates.isEmpty()}">
+        <h3>Registos de horas rejeitados</h3>
+        <ul><li th:each="date : ${missing.rejectedDates}" th:text="${#temporals.format(date, 'dd/MM/yyyy')}"></li></ul>
+    </div>
+    <div th:if="${missing.drafts > 0}">
+        <h3>Rascunhos por submeter</h3>
+        <p th:text="|Número de rascunhos: ${missing.drafts}|"></p>
+    </div>
+    <div th:unless="${missing.weeksWithoutDescription.isEmpty()}">
+        <h3>Semanas sem descrição</h3>
+        <ul>
+            <li th:each="monday : ${missing.weeksWithoutDescription}"
+                th:text="|${#temporals.format(monday, 'dd/MM/yyyy')} a ${#temporals.format(monday.plusDays(6), 'dd/MM/yyyy')}|"></li>
+        </ul>
+    </div>
+    <div th:if="${missing.finalSection}">
+        <h3>Parte final por escrever</h3>
+        <ul>
+            <li th:if="${missing.companyDescription}">Caracterização da empresa</li>
+            <li th:if="${missing.selfAssessment}">Autoavaliação</li>
+        </ul>
+    </div>
+</div>
+
+<div class="section">
+    <h2>Horas aprovadas</h2>
+    <p class="empty" th:if="${notebook.approvedDays.isEmpty()}">Sem horas aprovadas.</p>
+    <table class="hours" th:unless="${notebook.approvedDays.isEmpty()}">
+        <thead>
+        <tr><th class="date">Data</th><th>Entrada</th><th>Saída</th><th>Pausa</th><th>Horas</th></tr>
+        </thead>
+        <tbody>
+        <tr th:each="day : ${notebook.approvedDays}">
+            <td class="date" th:text="${#temporals.format(day.date, 'dd/MM/yyyy')}"></td>
+            <td th:text="${#temporals.format(day.start, 'HH:mm')}"></td>
+            <td th:text="${#temporals.format(day.end, 'HH:mm')}"></td>
+            <td th:text="|${day.breakMinutes} min|"></td>
+            <td th:text="${day.worked}"></td>
+        </tr>
+        </tbody>
+    </table>
+    <div class="totals">
+        <p><b>Total aprovado:</b> <span th:text="${notebook.approvedTotal}"></span></p>
+        <p><b>Horas exigidas:</b> <span th:text="|${notebook.requiredHours}h00|"></span></p>
+    </div>
+</div>
+
+<div class="section">
+    <h2>Atividades semanais</h2>
+    <p class="empty" th:if="${notebook.weeks.isEmpty()}">Sem texto.</p>
+    <div class="week" th:each="week : ${notebook.weeks}">
+        <h3 th:text="|Semana de ${#temporals.format(week.start, 'dd/MM/yyyy')} a ${#temporals.format(week.end, 'dd/MM/yyyy')}|"></h3>
+        <h4>Descrição das atividades</h4>
+        <div th:utext="${week.descriptionHtml}"></div>
+        <p class="empty" th:if="${#strings.isEmpty(week.descriptionHtml)}">Sem texto.</p>
+        <h4>Reflexão da semana</h4>
+        <div th:utext="${week.reflectionHtml}"></div>
+        <p class="empty" th:if="${#strings.isEmpty(week.reflectionHtml)}">Sem texto.</p>
+    </div>
+</div>
+
+<div class="section">
+    <h2>Caracterização da empresa</h2>
+    <div th:utext="${notebook.companyDescriptionHtml}"></div>
+    <p class="empty" th:if="${#strings.isEmpty(notebook.companyDescriptionHtml)}">Sem texto.</p>
+</div>
+
+<div class="section">
+    <h2>Autoavaliação</h2>
+    <div th:utext="${notebook.selfAssessmentHtml}"></div>
+    <p class="empty" th:if="${#strings.isEmpty(notebook.selfAssessmentHtml)}">Sem texto.</p>
+</div>
+
+</body>
+</html>
